@@ -11,7 +11,7 @@ from app.detection.alert import Alert
 from app.storage.sqlite_archive import SqliteArchive
 
 
-def _alert(  # noqa: PLR0913
+def _alert(
     *,
     service: str = "svc",
     score: float = 0.95,

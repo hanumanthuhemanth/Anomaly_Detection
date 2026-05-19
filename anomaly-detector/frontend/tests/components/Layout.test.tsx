@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Layout } from '@/components/Layout';
@@ -7,12 +7,21 @@ import { useAuthStore } from '@/store/auth';
 
 const FUTURE = Math.floor(Date.now() / 1000) + 3600;
 
+// Wrap zustand setState() in act() so React batches the re-render of any
+// component already subscribed to the store (e.g. Layout from the previous
+// test still mid-cleanup). Without this we see the "not wrapped in act(...)"
+// warning that test-library emits when an external store push triggers a
+// hook re-render outside the test's render() boundary.
 beforeEach(() => {
-  useAuthStore.setState({ token: 'jwt', username: 'admin', expiresAt: FUTURE });
+  act(() => {
+    useAuthStore.setState({ token: 'jwt', username: 'admin', expiresAt: FUTURE });
+  });
 });
 
 afterEach(() => {
-  useAuthStore.setState({ token: null, username: null, expiresAt: null });
+  act(() => {
+    useAuthStore.setState({ token: null, username: null, expiresAt: null });
+  });
 });
 
 function _render(): void {

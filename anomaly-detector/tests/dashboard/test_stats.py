@@ -100,7 +100,7 @@ def version_store(tmp_path: Path) -> ModelVersionStore:
 
 
 @pytest.fixture
-def app_(  # noqa: PLR0913
+def app_(
     redis: RedisClient,
     store: AlertStore,
     archive: SqliteArchive,

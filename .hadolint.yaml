@@ -1,0 +1,16 @@
+# hadolint configuration for the anomaly-detector image.
+#
+# Why ignore DL3008 (apt-get pin versions):
+#   We deliberately do NOT pin system package versions in the Dockerfile.
+#   Pinning the apt versions of build-essential / gcc / g++ / libffi-dev / curl
+#   provides marginal security benefit (these are not internet-facing in the
+#   runtime image) but creates a high-friction maintenance burden: every base
+#   image refresh requires rediscovering exact apt versions for the snapshot
+#   pinned. We instead rebuild from the latest patch of python:3.11-slim on
+#   a CI cadence, which gets us up-to-date security patches without per-pkg
+#   pinning. The Trivy CVE scan in the release pipeline catches anything that
+#   slips through.
+#
+# Everything else is enforced normally.
+ignored:
+  - DL3008

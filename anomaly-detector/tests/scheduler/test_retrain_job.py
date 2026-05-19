@@ -145,7 +145,7 @@ def email_alerter(fake_redis: FakeRedis) -> EmailAlerter:
 
 
 @pytest.fixture
-def orchestrator(  # noqa: PLR0913
+def orchestrator(
     fake_redis: FakeRedis,
     predictor: Predictor,
     store: AlertStore,

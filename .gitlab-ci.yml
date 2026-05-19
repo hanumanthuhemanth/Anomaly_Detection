@@ -127,7 +127,9 @@ lint:dockerfile:
   image: hadolint/hadolint:latest-alpine
   before_script: []
   script:
-    - hadolint anomaly-detector/Dockerfile
+    # .hadolint.yaml at the repo root declares DL3008 ignored (apt-pin warning).
+    # See that file for the rationale; the release audit uses the same threshold.
+    - hadolint --config .hadolint.yaml anomaly-detector/Dockerfile
   rules: *rules_mr_or_default
 
 lint:compose:

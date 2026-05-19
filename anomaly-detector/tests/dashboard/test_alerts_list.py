@@ -29,7 +29,7 @@ def _wrap(fake: FakeRedis) -> RedisClient:
     return client
 
 
-def _alert(  # noqa: PLR0913
+def _alert(
     *,
     service: str = "svc",
     score: float = 0.95,

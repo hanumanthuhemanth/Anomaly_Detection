@@ -152,10 +152,14 @@ section "4. Dockerfile audit"
 
 DOCKERFILE="anomaly-detector/Dockerfile"
 
-# hadolint runs at --failure-threshold error so DL warnings (e.g. unpinned
-# apt versions in a Debian slim base) don't gate the release. Real errors
-# (USER root, missing HEALTHCHECK, secrets in ARG/ENV) still fail.
+# hadolint uses both a failure threshold AND the repo-root .hadolint.yaml so
+# the explicit DL ignores (DL3008 — apt-pin warning) are documented in one
+# place. Real errors (USER root, missing HEALTHCHECK, secrets) still fail.
+HADOLINT_CFG="$(git rev-parse --show-toplevel 2>/dev/null)/.hadolint.yaml"
 HADOLINT_FLAGS=(--failure-threshold error)
+if [[ -f $HADOLINT_CFG ]]; then
+    HADOLINT_FLAGS+=(--config "$HADOLINT_CFG")
+fi
 if command -v hadolint >/dev/null 2>&1; then
     if hadolint "${HADOLINT_FLAGS[@]}" "$DOCKERFILE"; then
         pass "hadolint clean (errors only)"
