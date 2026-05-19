@@ -74,6 +74,9 @@ warn_unused_ignores = true
 warn_no_return = true
 warn_unreachable = true
 files = ["src"]
+mypy_path = "../shared"
+explicit_package_bases = true
+namespace_packages = true
 
 [[tool.mypy.overrides]]
 module = ["drain3.*", "tqdm.*"]
