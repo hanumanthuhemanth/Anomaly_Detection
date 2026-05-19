@@ -34,5 +34,10 @@ anomaly-detector/frontend/dist
 **/test_*.py
 **/locustfile.py
 
+# Model artefacts must NEVER land in the image — they're huge and the
+# operator bind-mounts them via /app/data at run time.
+**/*.pt
+**/*.bin
+
 # Other projects' build contexts that we don't need here.
 anomaly-base-model-trainer/
