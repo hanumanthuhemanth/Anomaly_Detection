@@ -19,6 +19,9 @@ from typing import TYPE_CHECKING
 from anomaly_shared.parser.drain3_parser import Drain3Parser
 from anomaly_shared.parser.vocab import Vocab
 
+from app.alerting.dedup import AlertCooldown
+from app.alerting.email_alerting import EmailAlerter
+from app.alerting.subscriber import EmailSubscriber
 from app.config import get_settings
 from app.detection.correlator import Correlator
 from app.detection.funnel_detector import FunnelDetector
@@ -158,11 +161,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
     app.state.funnel_detector = funnel_detector
     app.state.correlator = correlator
 
+    # ── Email pipeline ──────────────────────────────────────────────────
+    cooldown = AlertCooldown(redis, cooldown_sec=settings.alert_cooldown_sec)
+    email_alerter = EmailAlerter(settings, cooldown)
+    email_subscriber = EmailSubscriber(alerter=email_alerter, in_queue=correlated_queue)
+    app.state.email_alerter = email_alerter
+    app.state.email_subscriber = email_subscriber
+
     app.state.background_tasks = [
         asyncio.create_task(log_router.run(), name="log-router"),
         asyncio.create_task(log_detector.run(), name="log-detector"),
         asyncio.create_task(funnel_detector.run(), name="funnel-detector"),
         asyncio.create_task(correlator.run(), name="correlator"),
+        asyncio.create_task(email_subscriber.run(), name="email-subscriber"),
     ]
 
     _logger.info("app_startup_complete")
@@ -179,6 +190,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
         await log_detector.stop()
         await funnel_detector.stop()
         await correlator.stop()
+        await email_subscriber.stop()
         for task in app.state.background_tasks:
             task.cancel()
 

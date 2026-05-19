@@ -55,13 +55,18 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 @pytest.fixture
 async def app_running(fake_redis: FakeRedis) -> AsyncIterator[FastAPI]:
+    from unittest.mock import AsyncMock
+
     from app.main import create_app
     from app.storage.redis_client import RedisClient
 
     async def _fake_connect(self: RedisClient) -> None:
         self._client = fake_redis
 
-    with patch.object(RedisClient, "connect", autospec=True, side_effect=_fake_connect):
+    with (
+        patch.object(RedisClient, "connect", autospec=True, side_effect=_fake_connect),
+        patch("app.alerting.email_alerting.aiosmtplib.send", new=AsyncMock()),
+    ):
         app = create_app()
         async with app.router.lifespan_context(app):
             yield app

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Anomaly alert — {{ alert.service }}</title>
+  </head>
+  <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+               margin:0;padding:20px;background:#f6f7f9;color:#1f2937;">
+    <table cellpadding="0" cellspacing="0" border="0"
+           style="max-width:640px;margin:0 auto;background:#ffffff;
+                  border-radius:8px;overflow:hidden;
+                  box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+
+      <tr>
+        <td style="padding:20px 24px;background:{{
+            '#dc2626' if alert.severity == 'HIGH' else
+            '#d97706' if alert.severity == 'MEDIUM' else
+            '#6b7280'
+          }};color:#ffffff;">
+          <div style="font-size:14px;font-weight:600;text-transform:uppercase;
+                      letter-spacing:0.05em;opacity:0.85;">
+            {{ alert.severity }} — Log anomaly
+          </div>
+          <div style="font-size:22px;font-weight:700;margin-top:4px;">
+            {{ alert.service }}
+          </div>
+        </td>
+      </tr>
+
+      <tr>
+        <td style="padding:24px;">
+          <h3 style="margin:0 0 8px;font-size:16px;color:#111827;">What happened</h3>
+          <p style="margin:0 0 16px;color:#374151;line-height:1.5;">
+            {{ alert.description }}
+          </p>
+          <table cellpadding="0" cellspacing="0" border="0" style="width:100%;font-size:14px;color:#4b5563;">
+            <tr>
+              <td style="padding:6px 0;width:160px;color:#6b7280;">When</td>
+              <td>{{ alert.timestamp.strftime('%Y-%m-%d %H:%M:%S UTC') }}</td>
+            </tr>
+            <tr>
+              <td style="padding:6px 0;color:#6b7280;">Confidence</td>
+              <td>{{ alert.confidence_pct }}% (score {{ '%.3f'|format(alert.score) }})</td>
+            </tr>
+            {% if alert.affected_users is not none %}
+            <tr>
+              <td style="padding:6px 0;color:#6b7280;">Affected users</td>
+              <td>{{ alert.affected_users }}</td>
+            </tr>
+            {% endif %}
+            {% if alert.model_version %}
+            <tr>
+              <td style="padding:6px 0;color:#6b7280;">Model</td>
+              <td><code>{{ alert.model_version }}</code></td>
+            </tr>
+            {% endif %}
+          </table>
+        </td>
+      </tr>
+
+      {% if alert.sample_logs %}
+      <tr>
+        <td style="padding:0 24px 24px;">
+          <h3 style="margin:0 0 8px;font-size:16px;color:#111827;">Sample logs</h3>
+          <pre style="background:#f3f4f6;border:1px solid #e5e7eb;border-radius:6px;
+                      padding:12px;font-size:12px;line-height:1.5;color:#111827;
+                      overflow:auto;margin:0;">
+{%- for line in alert.sample_logs -%}
+{{ line }}
+{% endfor -%}
+</pre>
+        </td>
+      </tr>
+      {% endif %}
+
+      <tr>
+        <td style="padding:0 24px 24px;">
+          <a href="{{ dashboard_url }}/dashboard/alerts/{{ alert.id }}"
+             style="display:inline-block;background:#2563eb;color:#ffffff;
+                    padding:10px 16px;border-radius:6px;text-decoration:none;
+                    font-weight:600;font-size:14px;">
+            Open in dashboard
+          </a>
+        </td>
+      </tr>
+
+      <tr>
+        <td style="padding:12px 24px;background:#f3f4f6;color:#6b7280;font-size:12px;">
+          anomaly-detector {{ app_version }} · alert id <code>{{ alert.id }}</code>
+        </td>
+      </tr>
+
+    </table>
+  </body>
+</html>
