@@ -103,6 +103,10 @@ class Settings(BaseSettings):
     retrain_epochs: int = Field(default=10, ge=1, le=1000)
     retrain_lr: float = Field(default=1e-4, gt=0.0, le=1.0)
 
+    # ── Dashboard auth rate limiting ─────────────────────────────────────────
+    login_rate_limit_max_attempts: int = Field(default=5, ge=1, le=1000)
+    login_rate_limit_window_sec: int = Field(default=300, ge=1, le=86_400)
+
     # ── Funnel events ────────────────────────────────────────────────────────
     funnel_events: CommaList = Field(
         default_factory=lambda: [
