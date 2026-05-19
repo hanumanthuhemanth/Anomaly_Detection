@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
+import random
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pytest
+import torch
 
 if TYPE_CHECKING:
     from fakeredis.aioredis import FakeRedis
@@ -15,11 +18,6 @@ if TYPE_CHECKING:
 @pytest.fixture(autouse=True)
 def _deterministic_seeds() -> None:
     """Seed Python, NumPy, and torch RNGs for reproducible tests."""
-    import random
-
-    import numpy as np
-    import torch
-
     random.seed(42)
     np.random.seed(42)
     torch.manual_seed(42)
@@ -44,12 +42,15 @@ async def fake_redis() -> AsyncIterator[FakeRedis]:
 
 
 @pytest.fixture
-def env_overrides(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Apply the minimum env vars required for app/config.py to load."""
+def env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apply the minimum env vars required for app/config.py to load in tests."""
     monkeypatch.setenv("API_KEY", "test-api-key-32-hex-chars-AAAAAAAAAAAAAAAAA")
     monkeypatch.setenv("JWT_SECRET", "test-jwt-secret-32-hex-chars-AAAAAAAAAAA")
     monkeypatch.setenv("ADMIN_USER", "admin")
-    monkeypatch.setenv("ADMIN_PASSWORD_HASH", "$2b$12$placeholderhashforunittests0000000000000000000000")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        "$2b$12$placeholderhashforunittests0000000000000000000000",
+    )
     monkeypatch.setenv("EMAIL_HOST", "smtp.example.test")
     monkeypatch.setenv("EMAIL_USER", "alerts@example.test")
     monkeypatch.setenv("EMAIL_PASSWORD", "test")
@@ -60,4 +61,3 @@ def env_overrides(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("HISTORY_DIR", "/tmp/anomaly-test/history")
     monkeypatch.setenv("ALLOWED_IPS", "")
     monkeypatch.setenv("ENV", "dev")
-    yield

@@ -48,14 +48,13 @@ ignore = [
     "ISC001",
     "D100",
     "D104",
-    "ANN101",
-    "ANN102",
     "S101",
     "T201",   # CLI prints are intentional
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["D", "ANN", "PLR2004", "S"]
+"tests/**/*.py" = ["D", "ANN", "PLR2004", "S", "SLF001", "ARG", "PLC0415", "NPY002"]
+"**/conftest.py" = ["D", "ANN", "PLC0415", "NPY002", "TC003"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
