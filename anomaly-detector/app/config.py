@@ -103,6 +103,14 @@ class Settings(BaseSettings):
     retrain_schedule: str = "0 2 * * 0"
     retrain_epochs: int = Field(default=10, ge=1, le=1000)
     retrain_lr: float = Field(default=1e-4, gt=0.0, le=1.0)
+    threshold_tuner_lookback_days: int = Field(default=30, ge=1, le=365)
+    threshold_tuner_min_per_label: int = Field(default=10, ge=1, le=100_000)
+    threshold_tuner_min: float = Field(default=0.5, ge=0.0, le=1.0)
+    threshold_tuner_max: float = Field(default=0.95, ge=0.0, le=1.0)
+    auto_label_error_threshold: int = Field(default=20, ge=1, le=10_000)
+    auto_label_window_sec: int = Field(default=30 * 60, ge=1, le=24 * 3600)
+    fine_tuner_min_samples: int = Field(default=100, ge=1, le=1_000_000)
+    fine_tuner_grad_clip: float = Field(default=5.0, gt=0.0, le=1_000.0)
 
     # ── Dashboard auth rate limiting ─────────────────────────────────────────
     login_rate_limit_max_attempts: int = Field(default=5, ge=1, le=1000)
