@@ -16,24 +16,31 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from fastapi import FastAPI
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
-from redis.exceptions import RedisError
-from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.types import Scope
-
+# Configure structlog + stdlib logging FIRST so every subsequent import
+# (lifespan, dashboard routers, etc.) picks up the JSON handler.
 from app.config import get_settings
-from app.dashboard.alerts_router import router as alerts_router
-from app.dashboard.auth_router import router as auth_router
-from app.dashboard.model_router import router as model_router
-from app.dashboard.stats_router import router as stats_router
-from app.health import router as health_router
-from app.ingest.router import router as ingest_router
-from app.lifespan import lifespan
-from app.middleware.api_key import ApiKeyMiddleware
-from app.middleware.ip_allowlist import IpAllowlistMiddleware
+from app.logging_config import configure_logging, request_id_var  # noqa: F401
+
+configure_logging(get_settings())
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from redis.exceptions import RedisError  # noqa: E402
+from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
+from starlette.types import Scope  # noqa: E402
+
+from app.dashboard.alerts_router import router as alerts_router  # noqa: E402
+from app.dashboard.auth_router import router as auth_router  # noqa: E402
+from app.dashboard.model_router import router as model_router  # noqa: E402
+from app.dashboard.stats_router import router as stats_router  # noqa: E402
+from app.health import router as health_router  # noqa: E402
+from app.ingest.router import router as ingest_router  # noqa: E402
+from app.lifespan import lifespan  # noqa: E402
+from app.middleware.api_key import ApiKeyMiddleware  # noqa: E402
+from app.middleware.ip_allowlist import IpAllowlistMiddleware  # noqa: E402
+from app.middleware.request_id import RequestIdMiddleware  # noqa: E402
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -75,6 +82,8 @@ def create_app() -> FastAPI:
     )
 
     # ── Middleware (registered outer-first; runs in reverse for requests) ──
+    # RequestIdMiddleware is OUTERMOST so every nested middleware + handler
+    # sees the same request_id in its structured log records.
     app.add_middleware(
         ApiKeyMiddleware,
         api_key=settings.api_key.get_secret_value(),
@@ -85,6 +94,7 @@ def create_app() -> FastAPI:
         allowed_ips=list(settings.allowed_ips),
         trust_forwarded_for=settings.trust_forwarded_for,
     )
+    app.add_middleware(RequestIdMiddleware)
 
     # ── Routers ────────────────────────────────────────────────────────────
     # API routes registered before the static SPA mount so the dashboard API
