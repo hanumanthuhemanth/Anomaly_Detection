@@ -107,6 +107,10 @@ class Settings(BaseSettings):
     login_rate_limit_max_attempts: int = Field(default=5, ge=1, le=1000)
     login_rate_limit_window_sec: int = Field(default=300, ge=1, le=86_400)
 
+    # ── Dashboard listing caps ───────────────────────────────────────────────
+    dashboard_list_hot_max: int = Field(default=1_000, ge=1, le=100_000)
+    dashboard_list_cold_max: int = Field(default=10_000, ge=1, le=1_000_000)
+
     # ── Funnel events ────────────────────────────────────────────────────────
     funnel_events: CommaList = Field(
         default_factory=lambda: [
