@@ -1,0 +1,141 @@
+# ─── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ─── Virtual environments ─────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# ─── Test / typing / lint caches ──────────────────────────────────────────────
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+.hypothesis/
+.cache/
+
+# ─── Secrets / env files ──────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+!.env.template
+
+# ─── Node / frontend ──────────────────────────────────────────────────────────
+node_modules/
+dist/
+build/
+.npm/
+.eslintcache
+.parcel-cache/
+.next/
+out/
+
+# ─── ML / model artifacts (large; never committed) ────────────────────────────
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.onnx
+*.safetensors
+drain3_state.bin
+vocab.json
+*.npy
+*.npz
+
+# ─── Runtime data (mounted volumes; gitignored) ───────────────────────────────
+data/
+!data/sample_streams/normal_traffic.jsonl
+!data/sample_streams/anomaly_burst.jsonl
+!data/sample_streams/.gitkeep
+**/data/models/
+**/data/logs/
+**/data/history/
+**/data/redis/
+**/data/alerts.db
+**/data/alerts.db-journal
+**/data/alerts.db-wal
+**/data/alerts.db-shm
+
+# ─── Trainer inputs / outputs (large; gitignored except scaffolding) ──────────
+anomaly-base-model-trainer/inputs/
+!anomaly-base-model-trainer/inputs/.gitkeep
+!anomaly-base-model-trainer/inputs/baseline/.gitkeep
+!anomaly-base-model-trainer/inputs/baseline/README.md
+anomaly-base-model-trainer/outputs/
+!anomaly-base-model-trainer/outputs/.gitkeep
+
+# ─── Logs ─────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ─── OS noise ─────────────────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+
+# ─── Editors ──────────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.shared.json
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+*.sublime-project
+*.sublime-workspace
+
+# ─── Docker / build runtime ───────────────────────────────────────────────────
+.docker/
+
+# ─── Certificates / keys ──────────────────────────────────────────────────────
+*.pem
+*.key
+*.crt
+*.csr
+*.pfx
+*.p12
+nginx/ssl/
+letsencrypt/
+
+# ─── CI / scratch ─────────────────────────────────────────────────────────────
+.scannerwork/
+.gitlab-ci-local/
+locust_report*.html
