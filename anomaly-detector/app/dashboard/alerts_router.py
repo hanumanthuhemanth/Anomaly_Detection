@@ -16,19 +16,21 @@ overlap branch rarely fires; it is kept for the migration-window edge case.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Self
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.config import get_settings
-from app.detection.alert import Alert
+from app.detection.alert import Alert, AlertLabel
 from app.security.jwt import get_current_user
 
 if TYPE_CHECKING:
     from app.storage.alert_store import AlertStore
+    from app.storage.redis_client import RedisClient
     from app.storage.sqlite_archive import SqliteArchive
 
 _logger = logging.getLogger(__name__)
@@ -164,4 +166,89 @@ async def list_alerts(
     )
 
 
-__all__ = ["AlertFilters", "AlertListResponse", "router"]
+@router.get(
+    "/alerts/{alert_id}",
+    response_model=Alert,
+    status_code=status.HTTP_200_OK,
+)
+async def get_alert(
+    request: Request,
+    alert_id: UUID,
+    _user: Annotated[str, Depends(get_current_user)],
+) -> Alert:
+    """Return a single Alert by id. 404 when the id is unknown to both tiers."""
+    store: AlertStore = request.app.state.alert_store
+    alert = await store.read(alert_id)
+    if alert is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="alert not found",
+        )
+    return alert
+
+
+FEEDBACK_BUFFER_KEY: str = "feedback_buffer"
+
+
+class FeedbackRequest(BaseModel):
+    """Operator feedback on a single alert."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    label: AlertLabel
+
+
+async def _record_feedback(
+    redis: RedisClient,
+    alert_id: UUID,
+    label: AlertLabel,
+) -> None:
+    """Append the feedback event to the retrain consumption ZSET (T7.x reader)."""
+    member = f"{alert_id}:{label}"
+    score = time.time()
+    await redis.zadd(FEEDBACK_BUFFER_KEY, {member: score})
+
+
+@router.post(
+    "/alerts/{alert_id}/feedback",
+    response_model=Alert,
+    status_code=status.HTTP_200_OK,
+)
+async def submit_feedback(
+    request: Request,
+    alert_id: UUID,
+    body: FeedbackRequest,
+    _user: Annotated[str, Depends(get_current_user)],
+) -> Alert:
+    """Label an alert as real/false/ignore. Idempotent in the hot+cold tiers."""
+    store: AlertStore = request.app.state.alert_store
+    existing = await store.read(alert_id)
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="alert not found",
+        )
+    changed = await store.update_label(alert_id, body.label)
+    if changed:
+        await _record_feedback(request.app.state.redis, alert_id, body.label)
+        _logger.info(
+            "alert_feedback_recorded",
+            extra={"alert_id": str(alert_id), "label": body.label},
+        )
+    updated = await store.read(alert_id)
+    if updated is None:
+        # Should never happen — we just verified existence above. Treat as 500.
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="alert vanished mid-update",
+        )
+    return updated
+
+
+__all__ = [
+    "FEEDBACK_BUFFER_KEY",
+    "AlertFilters",
+    "AlertListResponse",
+    "FeedbackRequest",
+    "router",
+]
