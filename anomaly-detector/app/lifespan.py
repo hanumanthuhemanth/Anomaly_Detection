@@ -31,6 +31,9 @@ from app.detection.threshold import DynamicThreshold
 from app.models.predictor import Predictor
 from app.models.versioning import ModelVersionStore
 from app.parser.log_router import LogRouter
+from app.scheduler.retrain_job import RetrainOrchestrator
+from app.scheduler.retrain_log import RetrainLogWriter
+from app.scheduler.scheduler import RetrainScheduler
 from app.storage.alert_store import AlertStore
 from app.storage.baseline_redis import RedisBaselineStore
 from app.storage.redis_client import RedisClient
@@ -168,6 +171,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
     app.state.email_alerter = email_alerter
     app.state.email_subscriber = email_subscriber
 
+    # ── Weekly retrain orchestrator + APScheduler ──────────────────────
+    retrain_log_writer = RetrainLogWriter(settings.history_dir / "retrain_log.json")
+    retrain_orchestrator = RetrainOrchestrator(
+        predictor=predictor,
+        redis=redis,
+        store=alert_store,
+        archive=archive,
+        version_store=version_store,
+        vocab=vocab,
+        parser=parser,
+        email_alerter=email_alerter,
+        log_writer=retrain_log_writer,
+        settings=settings,
+    )
+    retrain_scheduler = RetrainScheduler(retrain_orchestrator, settings.retrain_schedule)
+    retrain_scheduler.start()
+    app.state.retrain_orchestrator = retrain_orchestrator
+    app.state.retrain_scheduler = retrain_scheduler
+
     app.state.background_tasks = [
         asyncio.create_task(log_router.run(), name="log-router"),
         asyncio.create_task(log_detector.run(), name="log-detector"),
@@ -186,6 +208,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
     finally:
         # ── Shutdown ─────────────────────────────────────────────────────
         _logger.info("app_shutdown_begin")
+        await retrain_scheduler.stop()
         await log_router.stop()
         await log_detector.stop()
         await funnel_detector.stop()
