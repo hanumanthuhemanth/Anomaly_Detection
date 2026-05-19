@@ -19,10 +19,16 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Scope
 
 from app.config import get_settings
+from app.dashboard.alerts_router import router as alerts_router
+from app.dashboard.auth_router import router as auth_router
+from app.dashboard.model_router import router as model_router
+from app.dashboard.stats_router import router as stats_router
 from app.health import router as health_router
 from app.ingest.router import router as ingest_router
 from app.lifespan import lifespan
@@ -31,8 +37,32 @@ from app.middleware.ip_allowlist import IpAllowlistMiddleware
 
 if TYPE_CHECKING:
     from fastapi import Request
+    from starlette.responses import Response
 
 _logger = logging.getLogger(__name__)
+
+
+_HTTP_NOT_FOUND: int = 404
+
+
+class _SpaStaticFiles(StaticFiles):
+    """StaticFiles that falls back to ``index.html`` on a missing path.
+
+    Without this, refreshing a deep SPA route like ``/dashboard/alerts/<id>``
+    after the bundle has loaded returns a 404 — only the literal
+    ``/dashboard/`` directory request hits index.html with stock
+    ``html=True``. The fall-through preserves API precedence because the
+    static mount is registered after the dashboard API routers.
+    """
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        """Serve the requested path; fall back to index.html on 404."""
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code == _HTTP_NOT_FOUND:
+                return await super().get_response("index.html", scope)
+            raise
 
 
 def create_app() -> FastAPI:
@@ -57,8 +87,29 @@ def create_app() -> FastAPI:
     )
 
     # ── Routers ────────────────────────────────────────────────────────────
+    # API routes registered before the static SPA mount so the dashboard API
+    # paths take precedence over the catch-all index.html.
     app.include_router(health_router)
     app.include_router(ingest_router)
+    app.include_router(auth_router)
+    app.include_router(alerts_router)
+    app.include_router(stats_router)
+    app.include_router(model_router)
+
+    # ── SPA static files ───────────────────────────────────────────────────
+    # ``check_dir=False`` so the app still starts before T6.21 produces the
+    # frontend build; once the dist exists, /dashboard/ serves index.html.
+    # The custom subclass falls back to index.html on 404 so client-side
+    # routes (e.g. /dashboard/alerts/<id>) survive a page refresh.
+    app.mount(
+        "/dashboard",
+        _SpaStaticFiles(
+            directory=str(settings.frontend_dist_dir),
+            html=True,
+            check_dir=False,
+        ),
+        name="dashboard-spa",
+    )
 
     # ── Exception handlers ────────────────────────────────────────────────
     @app.exception_handler(RedisError)

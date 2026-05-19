@@ -90,6 +90,7 @@ class Settings(BaseSettings):
     log_buffer_dir: Path = Path("/app/data/logs")
     alert_db_path: Path = Path("/app/data/alerts.db")
     history_dir: Path = Path("/app/data/history")
+    frontend_dist_dir: Path = Path("/app/frontend/dist")
 
     # ── Detection thresholds & windowing ─────────────────────────────────────
     anomaly_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
