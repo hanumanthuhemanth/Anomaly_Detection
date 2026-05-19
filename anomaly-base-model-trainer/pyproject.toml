@@ -57,7 +57,12 @@ ignore = [
 "**/conftest.py" = ["D", "ANN", "PLC0415", "NPY002", "TC003"]
 # Synthetic-data generator uses the stdlib `random` module by design (not crypto).
 "src/sample_data.py" = ["S311", "PLR0913"]
+# Training loop legitimately has many hyperparams and many statements.
+"src/log_trainer.py" = ["S311", "PLR0913", "PLR0915", "NPY002"]
+"src/funnel_trainer.py" = ["S311", "PLR0913", "PLR0915", "NPY002"]
 "scripts/**/*.py" = ["T201", "INP001"]
+# Click-based CLI uses bool options + decorator-style command construction.
+"src/cli.py" = ["FBT001", "FBT002", "PLR0913", "PLR0917"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
