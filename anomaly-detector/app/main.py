@@ -24,10 +24,7 @@ from app.logging_config import configure_logging, request_id_var  # noqa: F401
 configure_logging(get_settings())
 
 from fastapi import FastAPI  # noqa: E402
-from fastapi.exceptions import RequestValidationError  # noqa: E402
-from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
-from redis.exceptions import RedisError  # noqa: E402
 from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
 from starlette.types import Scope  # noqa: E402
 
@@ -39,11 +36,11 @@ from app.health import router as health_router  # noqa: E402
 from app.ingest.router import router as ingest_router  # noqa: E402
 from app.lifespan import lifespan  # noqa: E402
 from app.middleware.api_key import ApiKeyMiddleware  # noqa: E402
+from app.middleware.error_handler import register_exception_handlers  # noqa: E402
 from app.middleware.ip_allowlist import IpAllowlistMiddleware  # noqa: E402
 from app.middleware.request_id import RequestIdMiddleware  # noqa: E402
 
 if TYPE_CHECKING:
-    from fastapi import Request
     from starlette.responses import Response
 
 _logger = logging.getLogger(__name__)
@@ -121,36 +118,7 @@ def create_app() -> FastAPI:
         name="dashboard-spa",
     )
 
-    # ── Exception handlers ────────────────────────────────────────────────
-    @app.exception_handler(RedisError)
-    async def _redis_error_handler(_request: Request, exc: RedisError) -> JSONResponse:
-        _logger.exception("unhandled_redis_error", extra={"err": str(exc)})
-        return JSONResponse(
-            status_code=503,
-            content={"detail": "redis unavailable"},
-        )
-
-    @app.exception_handler(RequestValidationError)
-    async def _validation_error_handler(
-        _request: Request,
-        exc: RequestValidationError,
-    ) -> JSONResponse:
-        # FastAPI default is fine but we want to keep payload sanitized.
-        return JSONResponse(status_code=422, content={"detail": exc.errors()})
-
-    @app.exception_handler(StarletteHTTPException)
-    async def _http_exception_handler(
-        _request: Request,
-        exc: StarletteHTTPException,
-    ) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-
-    @app.exception_handler(Exception)
-    async def _catch_all(_request: Request, exc: Exception) -> JSONResponse:
-        # Log the full traceback but never expose internals to the client.
-        _logger.exception("unhandled_exception", extra={"type": type(exc).__name__})
-        return JSONResponse(status_code=500, content={"detail": "internal error"})
-
+    register_exception_handlers(app)
     return app
 
 
