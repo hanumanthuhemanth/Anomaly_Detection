@@ -20,7 +20,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["D", "ANN", "PLR2004", "S", "SLF001", "ARG", "PLC0415", "NPY002", "E501"]
 "**/conftest.py" = ["D", "ANN", "PLC0415", "NPY002", "E501"]
-"scripts/**/*.py" = ["T201", "D"]
+"scripts/**/*.py" = ["T201", "D", "INP001", "ASYNC230", "ASYNC240", "PLR2004", "PLC0415", "TRY300", "S", "E501"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

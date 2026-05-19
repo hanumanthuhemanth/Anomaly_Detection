@@ -72,19 +72,25 @@ vocab.json
 *.npy
 *.npz
 
-# ─── Runtime data (mounted volumes; gitignored) ───────────────────────────────
-data/
-!data/sample_streams/normal_traffic.jsonl
-!data/sample_streams/anomaly_burst.jsonl
-!data/sample_streams/.gitkeep
-**/data/models/
-**/data/logs/
-**/data/history/
-**/data/redis/
-**/data/alerts.db
-**/data/alerts.db-journal
-**/data/alerts.db-wal
-**/data/alerts.db-shm
+# ─── Runtime data (mounted volumes; gitignored except sample streams) ────────
+# Top-level dev mount; anything created here at runtime is local-only.
+/data/
+
+# Per-project data dirs — gitignored except the committed sample streams.
+anomaly-detector/data/models/
+anomaly-detector/data/logs/
+anomaly-detector/data/history/
+anomaly-detector/data/redis/
+anomaly-detector/data/alerts.db
+anomaly-detector/data/alerts.db-journal
+anomaly-detector/data/alerts.db-wal
+anomaly-detector/data/alerts.db-shm
+# Sample streams are checked in for quick smoke testing.
+!anomaly-detector/data/
+!anomaly-detector/data/.gitkeep
+!anomaly-detector/data/sample_streams/
+!anomaly-detector/data/sample_streams/.gitkeep
+!anomaly-detector/data/sample_streams/*.jsonl
 
 # ─── Trainer inputs / outputs (large; gitignored except scaffolding) ──────────
 anomaly-base-model-trainer/inputs/
