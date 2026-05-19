@@ -168,9 +168,19 @@ class SqliteArchive:
 
     async def update_label(self, alert_id: str, label: str) -> bool:
         """Update the label for an archived alert (both the column and payload_json)."""
+        return await self._update_field(alert_id, "label", label)
+
+    async def update_auto_label(self, alert_id: str, auto_label: str) -> bool:
+        """Update the auto_label for an archived alert (column + payload_json)."""
+        return await self._update_field(alert_id, "auto_label", auto_label)
+
+    async def _update_field(self, alert_id: str, field: str, value: str) -> bool:
+        if field not in {"label", "auto_label"}:
+            msg = f"refusing to mutate unsupported column {field!r}"
+            raise ValueError(msg)
         await self._ensure_schema()
         async with aiosqlite.connect(self._path) as db:
-            # Read the current payload, mutate the label, write back so the
+            # Read the current payload, mutate the field, write back so the
             # canonical Alert.from_redis_fields / model_validate stays in sync.
             cur = await db.execute(
                 "SELECT payload_json FROM alerts WHERE id = ?",
@@ -181,10 +191,10 @@ class SqliteArchive:
             if row is None:
                 return False
             payload = orjson.loads(row[0])
-            payload["label"] = label
+            payload[field] = value
             cur2 = await db.execute(
-                "UPDATE alerts SET label = ?, payload_json = ? WHERE id = ?",
-                (label, orjson.dumps(payload).decode(), alert_id),
+                f"UPDATE alerts SET {field} = ?, payload_json = ? WHERE id = ?",  # noqa: S608
+                (value, orjson.dumps(payload).decode(), alert_id),
             )
             await db.commit()
             updated = (cur2.rowcount or 0) > 0

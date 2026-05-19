@@ -136,6 +136,22 @@ class RedisClient:
             await asyncio.wait_for(self.client.xlen(stream), timeout=self._timeout_sec),
         )
 
+    async def xrange(
+        self,
+        stream: str,
+        min_id: str = "-",
+        max_id: str = "+",
+        count: int | None = None,
+    ) -> list[tuple[bytes, dict[bytes, bytes]]]:
+        """Range-read a stream by id (or millisecond timestamp + '-seq')."""
+        result = await asyncio.wait_for(
+            cast("Any", self.client.xrange(stream, min=min_id, max=max_id, count=count)),
+            timeout=self._timeout_sec,
+        )
+        if result is None:
+            return []
+        return cast("list[tuple[bytes, dict[bytes, bytes]]]", result)
+
     async def expire(self, key: str, ttl_sec: int) -> bool:
         """Set a TTL on a key. Returns True iff the key existed and TTL was set."""
         return bool(

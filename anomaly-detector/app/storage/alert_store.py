@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from app.detection.alert import Alert, AlertLabel
+from app.detection.alert import Alert, AlertLabel, AutoLabel
 from app.storage.sqlite_archive import SqliteArchive
 
 if TYPE_CHECKING:
@@ -79,6 +79,19 @@ class AlertStore:
             await self._redis.hset(key, {b"label": label.encode()})
             return True
         return await self._archive.update_label(sid, label)
+
+    async def update_auto_label(self, alert_id: UUID | str, auto_label: AutoLabel) -> bool:
+        """Idempotent auto-label update. Tries Redis first, archive second."""
+        sid = str(alert_id)
+        key = _alert_key(sid)
+        existing = await self._redis.hgetall(key)
+        if existing:
+            existing_value = existing.get(b"auto_label", b"").decode()
+            if existing_value == auto_label:
+                return False
+            await self._redis.hset(key, {b"auto_label": auto_label.encode()})
+            return True
+        return await self._archive.update_auto_label(sid, auto_label)
 
     async def last_alert_ts(self) -> str | None:
         """Return the ISO timestamp of the most recent alert ever written, or None."""
