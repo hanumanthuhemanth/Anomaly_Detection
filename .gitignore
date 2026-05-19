@@ -145,3 +145,6 @@ letsencrypt/
 .scannerwork/
 .gitlab-ci-local/
 locust_report*.html
+
+# ─── Local agent / tooling metadata (never committed) ─────────────────────────
+.claude/
