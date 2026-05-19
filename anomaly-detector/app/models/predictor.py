@@ -55,6 +55,22 @@ class Predictor:
         """True iff a real model is currently loaded (not fallback)."""
         return self._model is not None
 
+    @property
+    def input_dim(self) -> int:
+        """Input feature dim the loaded model expects."""
+        return self._input_dim
+
+    @property
+    def device(self) -> torch.device:
+        """Device the loaded model lives on."""
+        return self._device
+
+    def snapshot_state_dict(self) -> dict[str, torch.Tensor] | None:
+        """Return a CPU-side clone of the current state_dict, or None in fallback."""
+        if self._model is None:
+            return None
+        return {k: v.detach().clone().cpu() for k, v in self._model.state_dict().items()}
+
     # ── Load / hot-swap ──────────────────────────────────────────────────
 
     async def load(self) -> None:
