@@ -43,10 +43,10 @@ function _setAuth(token: string): void {
 describe('apiFetch', () => {
   it('injects Authorization header from the store', async () => {
     _setAuth('jwt-abc');
-    const captured: { authorization?: string } = {};
+    const captured: { authorization: string | null } = { authorization: null };
     _mockFetch((_input, init) => {
       const headers = new Headers(init?.headers);
-      captured.authorization = headers.get('Authorization') ?? undefined;
+      captured.authorization = headers.get('Authorization');
       return _jsonResponse({ ok: true });
     });
     await apiFetch<{ ok: boolean }>('/dashboard/stats');
