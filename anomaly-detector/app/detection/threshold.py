@@ -50,6 +50,27 @@ class DynamicThreshold:
         """Return the most recently computed (cached) threshold."""
         return self._cached
 
+    async def latest(self) -> float | None:
+        """Return the score from the most recent ``record`` call, or None when empty.
+
+        Reads the highest-scored member from the underlying ZSET.
+        """
+        try:
+            raw = await self._redis.zrange(self._key, -1, -1)
+        except Exception:
+            _logger.exception("threshold_latest_read_failed", extra={"key": self._key})
+            return None
+        if not raw:
+            return None
+        token = raw[0].decode() if isinstance(raw[0], bytes) else str(raw[0])
+        parts = token.rsplit(":", 1)
+        if len(parts) != 2:  # noqa: PLR2004
+            return None
+        try:
+            return float(parts[1])
+        except ValueError:
+            return None
+
     async def record(self, score: float) -> None:
         """Append a score to the ZSET keyed by current epoch seconds."""
         if not 0.0 <= score <= 1.0:

@@ -111,6 +111,10 @@ class Settings(BaseSettings):
     dashboard_list_hot_max: int = Field(default=1_000, ge=1, le=100_000)
     dashboard_list_cold_max: int = Field(default=10_000, ge=1, le=1_000_000)
 
+    # ── Dashboard SSE intervals (seconds) ────────────────────────────────────
+    dashboard_sse_heartbeat_sec: float = Field(default=30.0, gt=0.0, le=3600.0)
+    dashboard_sse_data_sec: float = Field(default=60.0, gt=0.0, le=3600.0)
+
     # ── Funnel events ────────────────────────────────────────────────────────
     funnel_events: CommaList = Field(
         default_factory=lambda: [
