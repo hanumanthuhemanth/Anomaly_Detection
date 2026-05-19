@@ -117,6 +117,13 @@ class Settings(BaseSettings):
     fine_tuner_min_samples: int = Field(default=100, ge=1, le=1_000_000)
     fine_tuner_grad_clip: float = Field(default=5.0, gt=0.0, le=1_000.0)
 
+    # ── Retention (T8.5) ─────────────────────────────────────────────────────
+    retention_schedule: str = "0 3 * * *"
+    retention_redis_hot_days: int = Field(default=7, ge=1, le=365)
+    retention_sqlite_keep_days: int = Field(default=90, ge=1, le=3650)
+    retention_stream_keep_days: int = Field(default=7, ge=1, le=365)
+    retention_feedback_keep_days: int = Field(default=30, ge=1, le=365)
+
     # ── Dashboard auth rate limiting ─────────────────────────────────────────
     login_rate_limit_max_attempts: int = Field(default=5, ge=1, le=1000)
     login_rate_limit_window_sec: int = Field(default=300, ge=1, le=86_400)
@@ -169,13 +176,13 @@ class Settings(BaseSettings):
                 raise ValueError(msg) from exc
         return value
 
-    @field_validator("retrain_schedule")
+    @field_validator("retrain_schedule", "retention_schedule")
     @classmethod
     def _validate_cron(cls, value: str) -> str:
         """Sanity-check the cron expression has 5 whitespace-separated parts."""
         parts = value.split()
         if len(parts) != 5:  # noqa: PLR2004  (cron spec has exactly 5 fields)
-            msg = f"retrain_schedule must be a 5-field cron expression, got {value!r}"
+            msg = f"schedule must be a 5-field cron expression, got {value!r}"
             raise ValueError(msg)
         return value
 

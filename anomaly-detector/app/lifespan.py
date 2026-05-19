@@ -31,6 +31,7 @@ from app.detection.threshold import DynamicThreshold
 from app.models.predictor import Predictor
 from app.models.versioning import ModelVersionStore
 from app.parser.log_router import LogRouter
+from app.scheduler.retention import RetentionJob
 from app.scheduler.retrain_job import RetrainOrchestrator
 from app.scheduler.retrain_log import RetrainLogWriter
 from app.scheduler.scheduler import RetrainScheduler
@@ -171,7 +172,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
     app.state.email_alerter = email_alerter
     app.state.email_subscriber = email_subscriber
 
-    # ── Weekly retrain orchestrator + APScheduler ──────────────────────
+    # ── Weekly retrain + nightly retention orchestrators + APScheduler ──
     retrain_log_writer = RetrainLogWriter(settings.history_dir / "retrain_log.json")
     retrain_orchestrator = RetrainOrchestrator(
         predictor=predictor,
@@ -185,9 +186,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
         log_writer=retrain_log_writer,
         settings=settings,
     )
-    retrain_scheduler = RetrainScheduler(retrain_orchestrator, settings.retrain_schedule)
+    retention_job = RetentionJob(redis, alert_store, archive, settings)
+    retrain_scheduler = RetrainScheduler(
+        retrain_orchestrator,
+        settings.retrain_schedule,
+        retention=retention_job,
+        retention_cron_expr=settings.retention_schedule,
+    )
     retrain_scheduler.start()
     app.state.retrain_orchestrator = retrain_orchestrator
+    app.state.retention_job = retention_job
     app.state.retrain_scheduler = retrain_scheduler
 
     app.state.background_tasks = [
