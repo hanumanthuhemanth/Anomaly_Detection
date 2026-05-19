@@ -2,7 +2,25 @@
 # Build context: the monorepo root (so we can COPY ./shared and install it
 # as an editable dependency for the detector).
 
-# ─── Stage 1: builder ────────────────────────────────────────────────────────
+# ─── Stage 1: frontend-builder ───────────────────────────────────────────────
+# Compiles the React/Vite SPA to anomaly-detector/frontend/dist; the runtime
+# stage mounts it at /app/frontend/dist and FastAPI serves it under
+# /dashboard via the StaticFiles wired in T6.8.
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /build/frontend
+
+# Lockfile-first layer so `npm ci` only re-runs when deps change.
+COPY anomaly-detector/frontend/package.json \
+     anomaly-detector/frontend/package-lock.json \
+     ./
+RUN npm ci --no-audit --no-fund
+
+# Source last so editing a .tsx file does not invalidate the npm-ci layer.
+COPY anomaly-detector/frontend/ ./
+RUN npm run build
+
+# ─── Stage 2: builder (python) ───────────────────────────────────────────────
 FROM python:3.11-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -35,7 +53,7 @@ RUN sed -i '/^-e \.\.\/shared/d' requirements.txt \
         --extra-index-url https://download.pytorch.org/whl/cpu \
         -r requirements.txt
 
-# ─── Stage 2: runtime ────────────────────────────────────────────────────────
+# ─── Stage 3: runtime ────────────────────────────────────────────────────────
 FROM python:3.11-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -54,6 +72,9 @@ COPY --from=builder --chown=app:app /root/.local /home/app/.local
 WORKDIR /app
 COPY --chown=app:app anomaly-detector/app/      /app/app/
 COPY --chown=app:app anomaly-detector/scripts/  /app/scripts/
+
+# Built SPA assets — served by FastAPI's StaticFiles at /dashboard.
+COPY --from=frontend-builder --chown=app:app /build/frontend/dist /app/frontend/dist
 
 # /app/data is the mount point for the host bind volume.
 RUN mkdir -p /app/data && chown -R app:app /app
