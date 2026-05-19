@@ -1,0 +1,192 @@
+# Anomaly Detection System — GitLab CI Pipeline
+#
+# Stages:
+#   lint     — static checks (ruff, mypy, hadolint, yamllint, eslint)
+#   test     — unit + integration tests (pytest, vitest)
+#   build    — docker image + frontend artifact + trainer wheel
+#   release  — push image to registry on tagged commits
+#
+# Final completeness lands in T8.10. This file is intentionally
+# minimal during early phases; jobs become real as the code lands.
+#
+# Conventions:
+#   - No secrets in this file; use GitLab CI/CD variables (UI).
+#   - Cache pip + npm aggressively for fast iteration.
+#   - `interruptible: true` on lint/test jobs so newer pushes cancel old runs.
+#   - retry: 0 — tests must be deterministic; flakes are bugs, not retries.
+
+stages:
+  - lint
+  - test
+  - build
+  - release
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_INPUT: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
+  DOCKER_BUILDKIT: "1"
+  COMPOSE_DOCKER_CLI_BUILD: "1"
+
+default:
+  image: python:3.11-slim
+  interruptible: true
+  retry: 0
+  before_script:
+    - python --version
+  tags:
+    - docker
+
+# ─── Reusable cache anchors ──────────────────────────────────────────────────
+.python_cache: &python_cache
+  key:
+    files:
+      - shared/pyproject.toml
+      - anomaly-detector/requirements.txt
+      - anomaly-detector/requirements-dev.txt
+      - anomaly-base-model-trainer/pyproject.toml
+  paths:
+    - .cache/pip
+
+.node_cache: &node_cache
+  key:
+    files:
+      - anomaly-detector/frontend/package-lock.json
+  paths:
+    - .cache/npm
+    - anomaly-detector/frontend/node_modules/
+
+# ─── lint stage ──────────────────────────────────────────────────────────────
+lint:shared:
+  stage: lint
+  cache:
+    <<: *python_cache
+  script:
+    - pip install --cache-dir "$PIP_CACHE_DIR" -e ./shared[dev]
+    - ruff check shared/anomaly_shared shared/tests
+    - mypy --strict shared/anomaly_shared
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+lint:detector:
+  stage: lint
+  cache:
+    <<: *python_cache
+  script:
+    - pip install --cache-dir "$PIP_CACHE_DIR" -e ./shared
+    - pip install --cache-dir "$PIP_CACHE_DIR" -r anomaly-detector/requirements-dev.txt
+    - cd anomaly-detector
+    - ruff check app tests
+    - mypy --strict app
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+lint:trainer:
+  stage: lint
+  cache:
+    <<: *python_cache
+  script:
+    - pip install --cache-dir "$PIP_CACHE_DIR" -e ./shared
+    - pip install --cache-dir "$PIP_CACHE_DIR" -e ./anomaly-base-model-trainer[dev]
+    - cd anomaly-base-model-trainer
+    - ruff check src tests
+    - mypy --strict src
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+lint:yaml:
+  stage: lint
+  image: pipelinecomponents/yamllint:latest
+  script:
+    - yamllint -s .gitlab-ci.yml docker-compose.yml anomaly-detector/nginx/
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ─── test stage ──────────────────────────────────────────────────────────────
+test:shared:
+  stage: test
+  cache:
+    <<: *python_cache
+  script:
+    - pip install --cache-dir "$PIP_CACHE_DIR" -e ./shared[dev]
+    - cd shared
+    - pytest --cov=anomaly_shared --cov-report=term --cov-report=xml
+  artifacts:
+    when: always
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: shared/coverage.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+test:detector:
+  stage: test
+  cache:
+    <<: *python_cache
+  services:
+    - name: redis:7-alpine
+      alias: redis
+  variables:
+    REDIS_URL: "redis://redis:6379"
+  script:
+    - pip install --cache-dir "$PIP_CACHE_DIR" -e ./shared
+    - pip install --cache-dir "$PIP_CACHE_DIR" -r anomaly-detector/requirements-dev.txt
+    - cd anomaly-detector
+    - pytest --cov=app --cov-report=term --cov-report=xml
+  artifacts:
+    when: always
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: anomaly-detector/coverage.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+test:trainer:
+  stage: test
+  cache:
+    <<: *python_cache
+  script:
+    - pip install --cache-dir "$PIP_CACHE_DIR" -e ./shared
+    - pip install --cache-dir "$PIP_CACHE_DIR" -e ./anomaly-base-model-trainer[dev]
+    - cd anomaly-base-model-trainer
+    - pytest --cov=src --cov-report=term --cov-report=xml
+  artifacts:
+    when: always
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: anomaly-base-model-trainer/coverage.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ─── build stage ─────────────────────────────────────────────────────────────
+# Real docker build + frontend build jobs are populated in T8.10 once the
+# Dockerfile and frontend source exist.
+
+build:placeholder:
+  stage: build
+  image: alpine:3.19
+  script:
+    - echo "Build jobs are populated in task T8.10."
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ─── release stage ───────────────────────────────────────────────────────────
+release:placeholder:
+  stage: release
+  image: alpine:3.19
+  script:
+    - echo "Release jobs are populated in task T8.10."
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d/
