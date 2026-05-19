@@ -50,6 +50,7 @@ module = [
     "fakeredis.*",
     "freezegun.*",
     "apscheduler.*",
+    "aiofiles.*",
     "jose.*",
     "passlib.*",
 ]
