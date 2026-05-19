@@ -20,14 +20,26 @@ from anomaly_shared.parser.drain3_parser import Drain3Parser
 from anomaly_shared.parser.vocab import Vocab
 
 from app.config import get_settings
+from app.detection.correlator import Correlator
+from app.detection.funnel_detector import FunnelDetector
+from app.detection.log_detector import LogDetector
+from app.detection.statistical_fallback import StatisticalFallback
+from app.detection.threshold import DynamicThreshold
+from app.models.predictor import Predictor
+from app.models.versioning import ModelVersionStore
 from app.parser.log_router import LogRouter
+from app.storage.alert_store import AlertStore
 from app.storage.baseline_redis import RedisBaselineStore
 from app.storage.redis_client import RedisClient
+from app.storage.sqlite_archive import SqliteArchive
 
 if TYPE_CHECKING:
+    import asyncio as _asyncio
     from collections.abc import AsyncIterator
 
     from fastapi import FastAPI
+
+    from app.detection.alert import Alert
 
 _logger = logging.getLogger(__name__)
 
@@ -37,7 +49,7 @@ _SHUTDOWN_TIMEOUT_SEC: float = 5.0
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
     """Startup → yield → shutdown for the FastAPI app."""
     settings = get_settings()
     app.state.started_at = monotonic()
@@ -85,9 +97,78 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.log_router = log_router
 
-    app.state.background_tasks = [asyncio.create_task(log_router.run(), name="log-router")]
+    # ── Model + detectors + correlator ──────────────────────────────────
+    version_store = ModelVersionStore(settings.model_dir)
+    fallback = StatisticalFallback()
+    predictor = Predictor(version_store, fallback, device=settings.device)
+    await predictor.load()
+    app.state.predictor = predictor
+    app.state.version_store = version_store
+
+    archive = SqliteArchive(settings.alert_db_path)
+    alert_store = AlertStore(redis, archive)
+    app.state.alert_store = alert_store
+    app.state.alert_archive = archive
+
+    log_threshold = DynamicThreshold(
+        redis,
+        stream="log",
+        window_days=settings.dynamic_threshold_window_days,
+        default=settings.anomaly_threshold,
+    )
+    funnel_threshold = DynamicThreshold(
+        redis,
+        stream="funnel",
+        window_days=settings.dynamic_threshold_window_days,
+        default=settings.anomaly_threshold,
+    )
+    app.state.log_threshold = log_threshold
+    app.state.funnel_threshold = funnel_threshold
+
+    detector_queue: _asyncio.Queue[Alert] = asyncio.Queue(maxsize=10_000)
+    correlated_queue: _asyncio.Queue[Alert] = asyncio.Queue(maxsize=10_000)
+    app.state.alert_queue_raw = detector_queue
+    app.state.alert_queue_out = correlated_queue
+
+    log_detector = LogDetector(
+        redis=redis,
+        predictor=predictor,
+        alert_store=alert_store,
+        threshold=log_threshold,
+        vocab=vocab,
+        alert_queue=detector_queue,
+        window_size=settings.log_window_size,
+    )
+    funnel_detector = FunnelDetector(
+        redis=redis,
+        predictor=predictor,
+        alert_store=alert_store,
+        threshold=funnel_threshold,
+        baseline=app.state.baseline_store,
+        funnel_events=list(settings.funnel_events),
+        alert_queue=detector_queue,
+        tick_seconds=settings.funnel_bucket_sec,
+    )
+    correlator = Correlator(
+        alert_store=alert_store,
+        in_queue=detector_queue,
+        out_queue=correlated_queue,
+    )
+    app.state.log_detector = log_detector
+    app.state.funnel_detector = funnel_detector
+    app.state.correlator = correlator
+
+    app.state.background_tasks = [
+        asyncio.create_task(log_router.run(), name="log-router"),
+        asyncio.create_task(log_detector.run(), name="log-detector"),
+        asyncio.create_task(funnel_detector.run(), name="funnel-detector"),
+        asyncio.create_task(correlator.run(), name="correlator"),
+    ]
 
     _logger.info("app_startup_complete")
+
+    # Expose the model version on /health.
+    app.state.model_version = predictor.version
 
     try:
         yield
@@ -95,6 +176,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # ── Shutdown ─────────────────────────────────────────────────────
         _logger.info("app_shutdown_begin")
         await log_router.stop()
+        await log_detector.stop()
+        await funnel_detector.stop()
+        await correlator.stop()
         for task in app.state.background_tasks:
             task.cancel()
 
