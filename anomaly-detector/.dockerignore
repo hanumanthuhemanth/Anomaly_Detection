@@ -1,0 +1,38 @@
+# Only matters when this Dockerfile is built from the monorepo root; paths
+# below are relative to the build context.
+**/.git
+**/.gitignore
+**/.gitlab-ci.yml
+**/__pycache__
+**/.mypy_cache
+**/.ruff_cache
+**/.pytest_cache
+**/*.pyc
+**/.coverage
+**/coverage.xml
+**/htmlcov
+
+# Secrets and local state must never enter the image.
+**/.env
+**/.env.*
+!**/.env.example
+**/data/
+**/inputs/
+**/outputs/
+
+# Frontend dev artifacts (the frontend build stage handles these separately).
+anomaly-detector/frontend/node_modules
+anomaly-detector/frontend/dist
+
+# Editor noise.
+**/.vscode
+**/.idea
+**/.DS_Store
+
+# Test suites should not ship in production images.
+**/tests/
+**/test_*.py
+**/locustfile.py
+
+# Other projects' build contexts that we don't need here.
+anomaly-base-model-trainer/
