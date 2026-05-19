@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     redis_max_connections: int = Field(default=50, ge=1, le=10_000)
     redis_timeout_sec: float = Field(default=5.0, gt=0.0, le=60.0)
 
+    # ── Retry backoff (used by app/utils/retry.py) ───────────────────────────
+    retry_max_attempts: int = Field(default=3, ge=1, le=10)
+    retry_initial_wait_sec: float = Field(default=1.0, gt=0.0, le=60.0)
+    retry_max_wait_sec: float = Field(default=10.0, gt=0.0, le=300.0)
+
     # ── Paths (inside container; bind-mounted from host) ─────────────────────
     model_dir: Path = Path("/app/data/models")
     log_buffer_dir: Path = Path("/app/data/logs")
