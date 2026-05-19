@@ -1,8 +1,9 @@
 """Background consumer that fans out ``raw-logs`` into system-logs and funnel-events streams.
 
 Reads with XREAD BLOCK from ``raw-logs``, classifies each event by level + event_name,
-and re-publishes to one or both downstream streams. Wraps the main loop in a
-try/except + backoff so it never silently dies.
+optionally enriches each entry with a Drain3 ``template_id``, and re-publishes to
+one or both downstream streams. Wraps the main loop in a try/except + backoff so
+it never silently dies.
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+
+    from anomaly_shared.parser.drain3_parser import Drain3Parser
 
     from app.storage.redis_client import RedisClient
 
@@ -40,6 +43,8 @@ class LogRouter:
         funnel_events: Iterable[str],
         *,
         start_id: str = "$",
+        parser: Drain3Parser | None = None,
+        save_every: int = 1000,
     ) -> None:
         """Construct the router.
 
@@ -48,11 +53,19 @@ class LogRouter:
             funnel_events: Allowed event_name values for the funnel-events stream.
             start_id: Initial XREAD position. ``$`` reads only new events;
                 ``0`` reads from the beginning of the stream.
+            parser: Optional Drain3Parser; if provided, each event's message
+                is parsed and a ``template_id`` field is added to the downstream
+                fan-out payload. When None, the router skips parsing (no field
+                is added; downstream consumers default to UNK).
+            save_every: Persist the Drain3 state after every N parsed events.
         """
         self._redis = redis
         self._funnel_events: frozenset[bytes] = frozenset(e.encode() for e in funnel_events)
         self._last_id: str = start_id
         self._stopped = asyncio.Event()
+        self._parser = parser
+        self._save_every = max(1, save_every)
+        self._parsed_since_save = 0
 
     async def stop(self) -> None:
         """Signal the run loop to exit at the next iteration."""
@@ -91,27 +104,59 @@ class LogRouter:
 
     async def _fanout(self, items: list[tuple[bytes, dict[bytes, bytes]]]) -> None:
         """Re-publish each event to system and/or funnel streams in one pipeline."""
-        async with self._redis.pipeline() as pipe:
-            for entry_id, fields in items:
-                if not fields:
-                    _logger.warning(
-                        "log_router_empty_entry",
-                        extra={"entry_id": entry_id.decode(errors="replace")},
+        # If a parser is configured, parse messages BEFORE entering the pipeline
+        # so we can include the template_id in the enriched payload. Parsing is
+        # done sequentially per batch to avoid contention on the Drain3 tree;
+        # at batch size 100 + ~1ms/parse this is well under our latency budget.
+        enriched: list[tuple[bytes, dict[bytes | str, bytes | str]]] = []
+        for entry_id, fields in items:
+            if not fields:
+                _logger.warning(
+                    "log_router_empty_entry",
+                    extra={"entry_id": entry_id.decode(errors="replace")},
+                )
+                continue
+            # Widen the value type to allow str template_id alongside bytes fields.
+            payload: dict[bytes | str, bytes | str] = cast(
+                "dict[bytes | str, bytes | str]",
+                dict(fields),
+            )
+            if self._parser is not None:
+                raw_message = fields.get(b"message", b"")
+                try:
+                    template_id, _template = await self._parser.parse_async(
+                        raw_message.decode("utf-8", errors="replace"),
                     )
-                    continue
-                level = fields.get(b"level", b"INFO")
-                event_name = fields.get(b"event_name", b"")
+                except Exception:
+                    _logger.exception("log_router_parse_failed")
+                    template_id = 0  # UNK
+                payload[b"template_id"] = str(template_id).encode()
+                self._parsed_since_save += 1
+            enriched.append((entry_id, payload))
+
+        if self._parser is not None and self._parsed_since_save >= self._save_every:
+            try:
+                self._parser.save()
+            except Exception:
+                _logger.exception("log_router_parser_save_failed")
+            finally:
+                self._parsed_since_save = 0
+
+        async with self._redis.pipeline() as pipe:
+            for _entry_id, payload in enriched:
+                level = payload.get(b"level", b"INFO")
+                event_name = payload.get(b"event_name", b"")
                 if level in _SYSTEM_LEVELS:
                     cast("Any", pipe.xadd)(
                         SYSTEM_STREAM,
-                        fields,
+                        payload,
                         maxlen=SYSTEM_STREAM_MAXLEN,
                         approximate=True,
                     )
                 if event_name and event_name in self._funnel_events:
                     cast("Any", pipe.xadd)(
                         FUNNEL_STREAM,
-                        fields,
+                        payload,
                         maxlen=FUNNEL_STREAM_MAXLEN,
                         approximate=True,
                     )

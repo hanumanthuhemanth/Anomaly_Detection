@@ -16,8 +16,12 @@ from contextlib import asynccontextmanager
 from time import monotonic
 from typing import TYPE_CHECKING
 
+from anomaly_shared.parser.drain3_parser import Drain3Parser
+from anomaly_shared.parser.vocab import Vocab
+
 from app.config import get_settings
 from app.parser.log_router import LogRouter
+from app.storage.baseline_redis import RedisBaselineStore
 from app.storage.redis_client import RedisClient
 
 if TYPE_CHECKING:
@@ -59,10 +63,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise
     app.state.redis = redis
 
+    # ── Vocab + Drain3 parser + baseline store ──────────────────────────
+    vocab_path = settings.model_dir / "vocab.json"
+    vocab = Vocab.load(vocab_path)
+    drain3_state = settings.model_dir / "drain3_state.bin"
+    settings.model_dir.mkdir(parents=True, exist_ok=True)
+    parser = Drain3Parser(drain3_state, vocab)
+    app.state.vocab = vocab
+    app.state.parser = parser
+    app.state.baseline_store = RedisBaselineStore(redis)
+    _logger.info(
+        "app_startup_parser_ready",
+        extra={"templates": vocab.template_count, "services": vocab.service_count},
+    )
+
     log_router = LogRouter(
         redis=redis,
         funnel_events=settings.funnel_events,
         start_id="$",
+        parser=parser,
     )
     app.state.log_router = log_router
 
@@ -85,6 +104,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 app.state.background_tasks,
                 timeout=_SHUTDOWN_TIMEOUT_SEC,
             )
+
+        # Persist parser + vocab on shutdown so we don't lose progress.
+        try:
+            parser.save()
+            vocab.save(vocab_path)
+        except Exception:
+            _logger.exception("app_shutdown_parser_save_failed")
 
         try:
             await asyncio.wait_for(redis.close(), timeout=_SHUTDOWN_TIMEOUT_SEC)
