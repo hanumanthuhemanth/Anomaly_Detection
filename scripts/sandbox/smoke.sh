@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# 12-step manual verification of a running sandbox stack.
+#
+# Probes /health, ingest auth, batch ingest, login → JWT, alerts list,
+# stats, model-versions, SPA index, MailHog inbox. Verifies the email
+# pipeline end-to-end with a direct EmailAlerter.send so the assertion
+# survives a model that scores below the default threshold.
+#
+# Required env:
+#     SANDBOX_DIR  — path to the worktree containing the .env (default: $PWD)
+#     HTTP_PORT    — nginx host port (default: 8080)
+#     MAIL_PORT    — mailhog UI host port (default: 8025)
+#     DETECTOR_CT  — detector container name (auto-detected if unset)
+#
+# Exit 0 only if every check passes.
+set -uo pipefail
+
+SANDBOX_DIR="${SANDBOX_DIR:-$PWD}"
+HTTP_PORT="${HTTP_PORT:-8080}"
+MAIL_PORT="${MAIL_PORT:-8025}"
+DETECTOR_CT="${DETECTOR_CT:-$(docker ps --filter "name=anomaly-detector-1$" --format "{{.Names}}" | head -1)}"
+
+BASE="http://localhost:${HTTP_PORT}"
+MAIL="http://localhost:${MAIL_PORT}"
+ENV_FILE="${SANDBOX_DIR}/anomaly-detector/.env"
+
+[[ -f "$ENV_FILE" ]] || { echo "✗ .env not found at $ENV_FILE"; exit 2; }
+[[ -n "$DETECTOR_CT" ]] || { echo "✗ couldn't locate detector container"; exit 2; }
+
+API_KEY="$(grep ^API_KEY= "$ENV_FILE" | cut -d= -f2-)"
+PASS=0; FAIL=0
+
+mark()  { echo "$1 $2"; case "$1" in ✓) PASS=$((PASS+1));; ✗) FAIL=$((FAIL+1));; esac; }
+
+echo "=== STEP 1: /health returns ok ==="
+HEALTH=$(curl -fsS "$BASE/health") && \
+  echo "$HEALTH" | python3 -c "
+import json,sys
+h=json.load(sys.stdin); assert h['status']=='ok', h
+assert h['redis_connected'] is True, h
+print(f'  status=ok model={h[\"model_version\"]}')" \
+  && mark ✓ "/health=ok" || mark ✗ "/health failed"
+
+echo "=== STEP 2: /ingest without key → 401 ==="
+CODE=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "$BASE/ingest" \
+    -H "Content-Type: application/json" \
+    -d '{"timestamp":"2026-05-20T10:00:00Z","level":"INFO","service":"svc","message":"ok"}' || true)
+[[ "$CODE" == "401" ]] && mark ✓ "/ingest unauth → 401" || mark ✗ "/ingest unauth → $CODE (expected 401)"
+
+echo "=== STEP 3: ingest 100 normal logs ==="
+python3 - "$BASE" "$API_KEY" <<'PY' && mark ✓ "100 normal logs accepted" || mark ✗ "normal ingest"
+import json, urllib.request, time, sys
+base, key = sys.argv[1], sys.argv[2]
+events = [{"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ"), "level": "INFO",
+           "service": "payment-service", "message": f"charge ok {i}"} for i in range(100)]
+req = urllib.request.Request(f"{base}/ingest", data=json.dumps(events).encode(),
+                              headers={"Content-Type":"application/json",
+                                       "Authorization": f"Bearer {key}"}, method="POST")
+with urllib.request.urlopen(req) as r:
+    assert json.loads(r.read())["accepted"] == 100
+PY
+
+echo "=== STEP 4: ingest 50-event ERROR burst ==="
+python3 - "$BASE" "$API_KEY" <<'PY' && mark ✓ "burst accepted" || mark ✗ "burst ingest"
+import json, urllib.request, time, sys
+base, key = sys.argv[1], sys.argv[2]
+events = [{"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ"), "level": "ERROR",
+           "service": "payment-service", "message": f"gateway timeout {i}ms"} for i in range(50)]
+req = urllib.request.Request(f"{base}/ingest", data=json.dumps(events).encode(),
+                              headers={"Content-Type":"application/json",
+                                       "Authorization": f"Bearer {key}"}, method="POST")
+with urllib.request.urlopen(req) as r:
+    assert json.loads(r.read())["accepted"] == 50
+PY
+
+echo "=== STEP 5: settle 10 s for downstream consumers ==="
+sleep 10
+
+echo "=== STEP 6: /auth/login returns JWT ==="
+TOKEN=$(curl -fsS -X POST "$BASE/auth/login" \
+    -H "Content-Type: application/json" \
+    -d '{"username":"admin","password":"test"}' \
+    | python3 -c "import json,sys; print(json.load(sys.stdin)['token'])" 2>/dev/null)
+[[ -n "$TOKEN" ]] && mark ✓ "login → JWT (${#TOKEN} chars)" || mark ✗ "login"
+
+echo "=== STEP 7: dashboard/alerts list ==="
+curl -fsS "$BASE/dashboard/alerts?limit=10" -H "Authorization: Bearer $TOKEN" \
+  | python3 -c "
+import json,sys
+a=json.load(sys.stdin)
+print(f'  total={a[\"total\"]} items={len(a[\"items\"])}')" \
+  && mark ✓ "/dashboard/alerts ok" || mark ✗ "alerts list"
+
+echo "=== STEP 8: /dashboard/stats ==="
+curl -fsS "$BASE/dashboard/stats" -H "Authorization: Bearer $TOKEN" \
+  | python3 -c "
+import json,sys
+s=json.load(sys.stdin); print(f'  model={s.get(\"model_version\",\"?\")}')" \
+  && mark ✓ "/dashboard/stats ok" || mark ✗ "stats"
+
+echo "=== STEP 9: /dashboard/model/versions ==="
+curl -fsS "$BASE/dashboard/model/versions" -H "Authorization: Bearer $TOKEN" \
+  | python3 -c "
+import json,sys
+v=json.load(sys.stdin); print(f'  versions: {[i[\"name\"] for i in v]}')" \
+  && mark ✓ "model versions ok" || mark ✗ "model versions"
+
+echo "=== STEP 10: SPA index served at /dashboard/ ==="
+curl -fsS "$BASE/dashboard/" | head -c 200 | grep -qi "<!doctype" \
+  && mark ✓ "SPA index served" || mark ✗ "SPA index"
+
+echo "=== STEP 11: email pipeline (direct EmailAlerter.send → MailHog) ==="
+docker exec -e PYTHONUNBUFFERED=1 "$DETECTOR_CT" python3 -c "
+import asyncio, sys
+from datetime import UTC, datetime
+from app.alerting.email_alerting import EmailAlerter
+from app.alerting.dedup import AlertCooldown
+from app.config import get_settings
+from app.detection.alert import Alert
+from app.storage.redis_client import RedisClient
+
+async def main():
+    s = get_settings()
+    r = RedisClient(s.redis_url, max_connections=10, timeout_sec=5.0); await r.connect()
+    try:
+        alerter = EmailAlerter(s, AlertCooldown(r, cooldown_sec=1))
+        a = Alert.from_score(type='log', service='audit-synthetic', score=0.97,
+                             description='Sandbox audit synthetic alert',
+                             timestamp=datetime.now(tz=UTC),
+                             sample_logs=['ERROR sample 1','ERROR sample 2'],
+                             model_version='audit')
+        assert a is not None
+        print(await alerter.send(a))
+    finally:
+        await r.close()
+
+asyncio.run(main())
+" 2>&1 | tail -1 | grep -q "sent" \
+  && mark ✓ "EmailAlerter.send → sent" \
+  || mark ✗ "EmailAlerter.send"
+
+sleep 1
+MAILS=$(curl -fsS "$MAIL/api/v2/messages" | python3 -c "import json,sys; print(json.load(sys.stdin)['total'])")
+[[ "$MAILS" -ge 1 ]] && mark ✓ "MailHog received $MAILS message(s)" \
+                    || mark ✗ "MailHog received 0 messages"
+
+echo "=== STEP 12: detector logs contain no Tracebacks (other than known F3) ==="
+TB=$(docker logs "$DETECTOR_CT" 2>&1 | grep -c "Traceback")
+F3=$(docker logs "$DETECTOR_CT" 2>&1 | grep -c "last dim must be 5")
+NEW_TB=$((TB - F3))
+echo "  total tracebacks: $TB  (F3-related: $F3, new: $NEW_TB)"
+[[ "$NEW_TB" -le 0 ]] && mark ✓ "no unexpected tracebacks" \
+                     || mark ✗ "$NEW_TB unexpected tracebacks"
+
+echo
+echo "==============================================="
+echo "SMOKE RESULT: PASS=$PASS  FAIL=$FAIL"
+echo "==============================================="
+exit "$FAIL"

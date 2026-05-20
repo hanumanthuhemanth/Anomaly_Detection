@@ -1,0 +1,49 @@
+# Sandbox overlay for the audit run. Layered on top of the project's
+# docker-compose.yml — adds MailHog as a fake SMTP target and replaces
+# the production nginx mount with an HTTP-only config so we don't need
+# a real SSL cert just to run the audit.
+#
+# Run from the repo root:
+#     docker compose \
+#         -f docker-compose.yml \
+#         -f scripts/sandbox/docker-compose.sandbox.yml \
+#         up -d
+#
+# Ports (host-side, all bound to 127.0.0.1 only):
+#     8080 → nginx :80   (the public app surface)
+#     8443 → nginx :443  (unused — sandbox is HTTP-only)
+#     8025 → mailhog UI  (browse delivered emails)
+
+services:
+  mailhog:
+    image: mailhog/mailhog:latest
+    networks:
+      - anomaly-net
+    ports:
+      - "127.0.0.1:8025:8025"
+    expose:
+      - "1025"
+    restart: unless-stopped
+
+  nginx:
+    # Replace the production conf + SSL cert mount with the sandbox
+    # HTTP-only config. The compose merge appends additional ports to
+    # the base service's port list — that's intentional in the sandbox
+    # so we keep the original 80/443 bindings AND add 8080/8443.
+    volumes:
+      - ./scripts/sandbox/nginx-sandbox.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8443:443"
+    depends_on:
+      anomaly-detector:
+        condition: service_healthy
+      mailhog:
+        condition: service_started
+
+  anomaly-detector:
+    depends_on:
+      redis:
+        condition: service_healthy
+      mailhog:
+        condition: service_started
