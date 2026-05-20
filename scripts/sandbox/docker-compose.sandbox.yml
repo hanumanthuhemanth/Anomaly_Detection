@@ -27,12 +27,16 @@ services:
 
   nginx:
     # Replace the production conf + SSL cert mount with the sandbox
-    # HTTP-only config. The compose merge appends additional ports to
-    # the base service's port list — that's intentional in the sandbox
-    # so we keep the original 80/443 bindings AND add 8080/8443.
-    volumes:
+    # HTTP-only config. ``!override`` (Compose v2.24+) REPLACES the base
+    # list with the new value (vs ``!reset`` which DROPS the field
+    # entirely — a footgun: base ports list + override !reset = nginx
+    # has no bound ports + no mounted conf, so the container starts but
+    # the host can't reach it). With !override, nginx only binds the
+    # sandbox 8080/8443 pair, never the production 80/443 (avoids
+    # collisions on dev laptops where those ports may already be in use).
+    volumes: !override
       - ./scripts/sandbox/nginx-sandbox.conf:/etc/nginx/nginx.conf:ro
-    ports:
+    ports: !override
       - "127.0.0.1:8080:80"
       - "127.0.0.1:8443:443"
     depends_on:

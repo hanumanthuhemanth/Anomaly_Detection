@@ -17,6 +17,7 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from anomaly_shared.parser.drain3_parser import Drain3Parser
+from anomaly_shared.parser.feature_engine import FEAT_DIM as LOG_FEAT_DIM
 from anomaly_shared.parser.vocab import Vocab
 
 from app.alerting.dedup import AlertCooldown
@@ -53,6 +54,12 @@ _logger = logging.getLogger(__name__)
 # How long we wait for background tasks to shut down cleanly before giving up
 # and proceeding with process exit.
 _SHUTDOWN_TIMEOUT_SEC: float = 5.0
+
+# Extra feature columns the funnel aggregator appends after the per-event
+# counts: conversion_rate + error_rate. The model's input_dim therefore is
+# ``len(funnel_events) + FUNNEL_EXTRA_FEATURES``. Kept in sync with
+# ``anomaly_base_model_trainer.src.funnel_trainer._build_funnel_vectors``.
+FUNNEL_EXTRA_FEATURES: int = 2
 
 
 @asynccontextmanager
@@ -105,12 +112,44 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
     app.state.log_router = log_router
 
     # ── Model + detectors + correlator ──────────────────────────────────
-    version_store = ModelVersionStore(settings.model_dir)
+    # Two independent ModelVersionStores so the log and funnel models can
+    # be versioned + rolled back independently. ``ModelVersionStore`` with
+    # kind="log" still honors the legacy ``latest.txt`` pointer so deploys
+    # that predate this split keep working.
+    log_version_store = ModelVersionStore(settings.model_dir, kind="log")
+    funnel_version_store = ModelVersionStore(settings.model_dir, kind="funnel")
     fallback = StatisticalFallback()
-    predictor = Predictor(version_store, fallback, device=settings.device)
-    await predictor.load()
-    app.state.predictor = predictor
-    app.state.version_store = version_store
+
+    # Log model: FEAT_DIM (5) input — message-template + level + service +
+    # time-delta + error-rate (see anomaly_shared.parser.feature_engine).
+    log_predictor = Predictor(
+        log_version_store,
+        fallback,
+        device=settings.device,
+        input_dim=LOG_FEAT_DIM,
+    )
+    await log_predictor.load()
+
+    # Funnel model: len(funnel_events) + 2 input — one count per funnel step
+    # plus conversion_rate + error_rate (see funnel_trainer._build_funnel_vectors).
+    funnel_input_dim = len(settings.funnel_events) + FUNNEL_EXTRA_FEATURES
+    funnel_predictor = Predictor(
+        funnel_version_store,
+        fallback,
+        device=settings.device,
+        input_dim=funnel_input_dim,
+    )
+    await funnel_predictor.load()
+
+    # Predictor / store aliases for backward-compat with API consumers
+    # (dashboard /model/versions + retrain orchestrator) that pre-date the
+    # split. They point at the log artefacts — the historical default.
+    app.state.predictor = log_predictor
+    app.state.version_store = log_version_store
+    app.state.log_predictor = log_predictor
+    app.state.funnel_predictor = funnel_predictor
+    app.state.log_version_store = log_version_store
+    app.state.funnel_version_store = funnel_version_store
 
     archive = SqliteArchive(settings.alert_db_path)
     alert_store = AlertStore(redis, archive)
@@ -139,7 +178,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
 
     log_detector = LogDetector(
         redis=redis,
-        predictor=predictor,
+        predictor=log_predictor,
         alert_store=alert_store,
         threshold=log_threshold,
         vocab=vocab,
@@ -148,7 +187,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
     )
     funnel_detector = FunnelDetector(
         redis=redis,
-        predictor=predictor,
+        predictor=funnel_predictor,
         alert_store=alert_store,
         threshold=funnel_threshold,
         baseline=app.state.baseline_store,
@@ -175,11 +214,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
     # ── Weekly retrain + nightly retention orchestrators + APScheduler ──
     retrain_log_writer = RetrainLogWriter(settings.history_dir / "retrain_log.json")
     retrain_orchestrator = RetrainOrchestrator(
-        predictor=predictor,
+        predictor=log_predictor,
         redis=redis,
         store=alert_store,
         archive=archive,
-        version_store=version_store,
+        version_store=log_version_store,
         vocab=vocab,
         parser=parser,
         email_alerter=email_alerter,
@@ -208,8 +247,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
 
     _logger.info("app_startup_complete")
 
-    # Expose the model version on /health.
-    app.state.model_version = predictor.version
+    # Expose the (log) model version on /health.
+    app.state.model_version = log_predictor.version
 
     try:
         yield

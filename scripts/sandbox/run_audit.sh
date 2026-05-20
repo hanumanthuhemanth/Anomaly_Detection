@@ -150,7 +150,13 @@ MODEL_DIR=/app/data/models
 LOG_BUFFER_DIR=/app/data/logs
 ALERT_DB_PATH=/app/data/alerts.db
 HISTORY_DIR=/app/data/history
-ANOMALY_THRESHOLD=0.85
+# Lowered from the production default 0.85 so the bundled
+# data/sample_streams/normal_traffic.jsonl (3k events, 2 epochs) — which
+# scores ERROR bursts around ~0.76 — actually trips the threshold and the
+# burst flows through the full alert → email pipeline in the sandbox smoke.
+# Production .env.example keeps 0.85, where a 14-day training set + weekly
+# fine-tune + dynamic threshold tuning yield a properly calibrated model.
+ANOMALY_THRESHOLD=0.50
 ALERT_COOLDOWN_SEC=60
 LOG_WINDOW_SIZE=20
 FUNNEL_BUCKET_SEC=60

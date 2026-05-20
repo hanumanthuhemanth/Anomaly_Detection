@@ -139,7 +139,13 @@ REDIS_HOST=$(printf '%s' "$REDIS_URL_VALUE" | sed -E 's#^redis://([^:/]+).*#\1#'
 REDIS_PORT=$(printf '%s' "$REDIS_URL_VALUE" | sed -E 's#^redis://[^:]+:([0-9]+).*#\1#')
 [[ "$REDIS_PORT" =~ ^[0-9]+$ ]] || REDIS_PORT=6379
 
-if command -v redis-cli >/dev/null 2>&1; then
+# Detect docker-compose-internal hostnames (bare word, no dots, not an IP).
+# Those only resolve from inside the compose network; the operator's host
+# cannot probe them. Skip cleanly with a clear message instead of FAILing.
+if [[ "$REDIS_HOST" =~ ^[A-Za-z][A-Za-z0-9_-]*$ && ! "$REDIS_HOST" =~ \. ]] \
+   && [[ "$REDIS_HOST" != "localhost" ]]; then
+    skip "Redis host '$REDIS_HOST' looks docker-compose-internal — host-side probe skipped (will be verified via /health once the stack is up)"
+elif command -v redis-cli >/dev/null 2>&1; then
     if redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" ping 2>/dev/null | grep -q PONG; then
         pass "Redis PING at $REDIS_HOST:$REDIS_PORT"
     else
@@ -159,7 +165,12 @@ fi
 section "model directory"
 
 MODEL_DIR_VALUE="${MODEL_DIR:-$DETECTOR_DIR/data/models}"
-if [[ ! -d "$MODEL_DIR_VALUE" ]]; then
+# When MODEL_DIR is a container-internal path (starts with /app/), it won't
+# exist on the operator's host — that's expected for docker-compose deploys.
+# Skip rather than FAILing.
+if [[ "$MODEL_DIR_VALUE" == /app/* ]]; then
+    skip "model_dir '$MODEL_DIR_VALUE' is container-internal — host-side probe skipped (the detector verifies it at startup)"
+elif [[ ! -d "$MODEL_DIR_VALUE" ]]; then
     fail "model_dir missing at $MODEL_DIR_VALUE"
 else
     LATEST_PTR="$MODEL_DIR_VALUE/latest.txt"
@@ -183,6 +194,12 @@ section "SMTP login"
 
 if [[ -z "${EMAIL_HOST:-}" || -z "${EMAIL_USER:-}" || -z "${EMAIL_PASSWORD:-}" ]]; then
     skip "EMAIL_* env vars missing — cannot probe"
+elif [[ "$EMAIL_HOST" =~ ^[A-Za-z][A-Za-z0-9_-]*$ && ! "$EMAIL_HOST" =~ \. ]] \
+     && [[ "$EMAIL_HOST" != "localhost" ]]; then
+    # Bare-word hostname → docker-compose-internal (e.g. 'mailhog'). Skip
+    # the probe with a clear message; SMTP will be verified by the detector
+    # itself on the first alert send (see EmailAlerter.send).
+    skip "SMTP host '$EMAIL_HOST' looks docker-compose-internal — host-side probe skipped (verified by detector on first alert)"
 elif ! command -v python3 >/dev/null 2>&1; then
     skip "python3 not on PATH — cannot probe SMTP"
 else
