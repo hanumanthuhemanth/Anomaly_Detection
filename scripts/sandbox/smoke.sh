@@ -165,6 +165,63 @@ echo "  total=$ALL_TB  legacy_F3=$LEGACY_F3  passlib_warning=$PASSLIB  unexpecte
 [[ "$NEW_TB" -le 0 ]] && mark ✓ "no unexpected tracebacks" \
                      || mark ✗ "$NEW_TB unexpected tracebacks"
 
+# ── STEP 13 (opt-in): funnel anomaly end-to-end ─────────────────────────
+# Runs only when invoked with WITH_FUNNEL=1 (i.e. run_audit.sh --with-funnel,
+# which trains the funnel model). We send a drop pattern — heavy page_view
+# load with no purchases/checkout_completed — wait for the funnel detector
+# tick (60s default) + buffer, then assert a type=funnel alert appears in
+# /dashboard/alerts.
+if [[ "${WITH_FUNNEL:-0}" == "1" ]]; then
+    echo "=== STEP 13: funnel drop → type=funnel alert ==="
+    python3 - "$BASE" "$API_KEY" <<'PY'
+import json, sys, time, urllib.request
+base, key = sys.argv[1], sys.argv[2]
+# Send a funnel-drop pattern: 200 page_views, 200 add_to_cart, but only 2 purchases.
+# A healthy funnel would have ~30-50 purchases for this kind of upstream traffic.
+def _event(name):
+    return {
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "level": "INFO",
+        "service": "frontend",
+        "message": f"funnel {name}",
+        "event_name": name,
+        "user_id": f"u-{name}-{time.time_ns() % 10000}",
+    }
+events = ([_event("page_view")] * 200
+          + [_event("add_to_cart")] * 200
+          + [_event("purchase")] * 2)
+req = urllib.request.Request(
+    f"{base}/ingest", data=json.dumps(events).encode(),
+    headers={"Content-Type":"application/json", "Authorization":f"Bearer {key}"},
+    method="POST",
+)
+with urllib.request.urlopen(req) as r:
+    print(f"  funnel-drop accepted={json.loads(r.read())['accepted']}")
+PY
+    [ $? -eq 0 ] && mark ✓ "funnel-drop posted" || mark ✗ "funnel-drop ingest"
+
+    # Funnel detector ticks every FUNNEL_BUCKET_SEC (60s in sandbox .env).
+    # Wait two ticks so we're sure the current minute is fully scored.
+    echo "  sleeping 75 s for funnel detector tick + scoring ..."
+    sleep 75
+
+    # Re-auth (token may still be valid; refresh defensively).
+    TOKEN=$(curl -fsS -X POST "$BASE/auth/login" \
+        -H "Content-Type: application/json" \
+        -d '{"username":"admin","password":"test"}' \
+        | python3 -c "import json,sys; print(json.load(sys.stdin)['token'])" 2>/dev/null)
+
+    ALERTS_JSON=$(curl -fsS "$BASE/dashboard/alerts?limit=100" -H "Authorization: Bearer $TOKEN")
+    FUNNEL_COUNT=$(echo "$ALERTS_JSON" | python3 -c "
+import json, sys
+items = json.load(sys.stdin)['items']
+print(sum(1 for a in items if a['type'] in ('funnel','correlated')))
+")
+    echo "  funnel/correlated alerts now in store: $FUNNEL_COUNT"
+    [[ "$FUNNEL_COUNT" -ge 1 ]] && mark ✓ "funnel anomaly fired ($FUNNEL_COUNT alert(s))" \
+                               || mark ✗ "no funnel alert after drop (score may be below threshold; check detector log)"
+fi
+
 echo
 echo "==============================================="
 echo "SMOKE RESULT: PASS=$PASS  FAIL=$FAIL"

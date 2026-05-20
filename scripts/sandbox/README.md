@@ -70,12 +70,18 @@ bash scripts/sandbox/run_audit.sh
 # Fast smoke (skip the 30-min load test) (~5 min)
 bash scripts/sandbox/run_audit.sh --no-locust
 
+# Funnel-anomaly end-to-end (generates a 3-day fixture, trains both log +
+# funnel models, sends a funnel-drop pattern, asserts a type=funnel alert)
+# Adds ~3-5 min over the default run.
+bash scripts/sandbox/run_audit.sh --with-funnel --no-locust
+
 # Keep the stack + worktree up for manual poking
 bash scripts/sandbox/run_audit.sh --keep
 # (you'll get manual teardown commands printed)
 
-# Tweak load duration / users / training epochs
-bash scripts/sandbox/run_audit.sh --locust-time 5m --locust-users 5 --epochs 5
+# Tweak everything
+bash scripts/sandbox/run_audit.sh --locust-time 5m --locust-users 5 --epochs 5 \
+                                  --funnel-days 7 --funnel-rate 100
 ```
 
 ## Outputs

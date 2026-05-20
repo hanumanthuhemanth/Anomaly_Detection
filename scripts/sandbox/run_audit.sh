@@ -32,17 +32,23 @@ set -uo pipefail
 SKIP_LOCUST=0
 SKIP_CHAOS=0
 KEEP=0
+WITH_FUNNEL=0
 LOCUST_TIME="30m"
 LOCUST_USERS=10
 EPOCHS=2
+FUNNEL_DAYS=3
+FUNNEL_RATE=50
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --no-locust)   SKIP_LOCUST=1; shift;;
-    --no-chaos)    SKIP_CHAOS=1; shift;;
-    --keep)        KEEP=1; shift;;
-    --locust-time) LOCUST_TIME="$2"; shift 2;;
+    --no-locust)    SKIP_LOCUST=1; shift;;
+    --no-chaos)     SKIP_CHAOS=1; shift;;
+    --keep)         KEEP=1; shift;;
+    --with-funnel)  WITH_FUNNEL=1; shift;;
+    --locust-time)  LOCUST_TIME="$2"; shift 2;;
     --locust-users) LOCUST_USERS="$2"; shift 2;;
-    --epochs)      EPOCHS="$2"; shift 2;;
+    --epochs)       EPOCHS="$2"; shift 2;;
+    --funnel-days)  FUNNEL_DAYS="$2"; shift 2;;
+    --funnel-rate)  FUNNEL_RATE="$2"; shift 2;;
     -h|--help)
       sed -n '2,30p' "$0"; exit 0;;
     *) echo "unknown flag: $1"; exit 2;;
@@ -189,17 +195,38 @@ pass "image built (${IMG_GB} GB)"
 record "build" "PASS (${IMG_GB} GB)"
 
 # ── 6. train baseline ───────────────────────────────────────────────────
-say "6/12 train baseline (epochs=${EPOCHS}, skip-funnel)"
 TRAIN_INPUT="$(mktemp -d)"
-cp "${WORKTREE}/anomaly-detector/data/sample_streams/normal_traffic.jsonl" "${TRAIN_INPUT}/"
-"${REPO_ROOT}/.venv/bin/anomaly-trainer" train \
-    --input "${TRAIN_INPUT}" \
-    --output "${RUN_DIR}/trainer" \
-    --run-id sandbox-v0 \
-    --epochs "${EPOCHS}" \
-    --batch-size 16 \
-    --skip-funnel >"${RUN_DIR}/trainer.log" 2>&1 \
-  || { fail "trainer failed (see ${RUN_DIR}/trainer.log)"; exit 1; }
+if [[ $WITH_FUNNEL -eq 1 ]]; then
+  say "6/12 generate ${FUNNEL_DAYS}-day fixture + train log+funnel (epochs=${EPOCHS})"
+  # Multi-day synthetic baseline so funnel_trainer has enough minute-buckets
+  # to slide a 30-minute window AND build (weekday, hour, event) seasonality.
+  "${REPO_ROOT}/.venv/bin/python" \
+      "${REPO_ROOT}/anomaly-base-model-trainer/scripts/generate_sample_inputs.py" \
+      --out "${TRAIN_INPUT}" \
+      --days "${FUNNEL_DAYS}" \
+      --rate "${FUNNEL_RATE}" \
+      --seed 42 >"${RUN_DIR}/fixture.log" 2>&1 \
+    || { fail "fixture generator failed (see ${RUN_DIR}/fixture.log)"; exit 1; }
+  ls -la "${TRAIN_INPUT}" >>"${RUN_DIR}/fixture.log"
+  "${REPO_ROOT}/.venv/bin/anomaly-trainer" train \
+      --input "${TRAIN_INPUT}" \
+      --output "${RUN_DIR}/trainer" \
+      --run-id sandbox-v0 \
+      --epochs "${EPOCHS}" \
+      --batch-size 16 >"${RUN_DIR}/trainer.log" 2>&1 \
+    || { fail "trainer failed (see ${RUN_DIR}/trainer.log)"; exit 1; }
+else
+  say "6/12 train baseline (epochs=${EPOCHS}, skip-funnel)"
+  cp "${WORKTREE}/anomaly-detector/data/sample_streams/normal_traffic.jsonl" "${TRAIN_INPUT}/"
+  "${REPO_ROOT}/.venv/bin/anomaly-trainer" train \
+      --input "${TRAIN_INPUT}" \
+      --output "${RUN_DIR}/trainer" \
+      --run-id sandbox-v0 \
+      --epochs "${EPOCHS}" \
+      --batch-size 16 \
+      --skip-funnel >"${RUN_DIR}/trainer.log" 2>&1 \
+    || { fail "trainer failed (see ${RUN_DIR}/trainer.log)"; exit 1; }
+fi
 # Stage bundle into the detector data volume.
 DATA_DIR="${WORKTREE}/data/anomaly"
 mkdir -p "${DATA_DIR}/models"
@@ -207,8 +234,16 @@ cp "${RUN_DIR}/trainer/sandbox-v0/model_log_base.pt"  "${DATA_DIR}/models/"
 cp "${RUN_DIR}/trainer/sandbox-v0/vocab.json"          "${DATA_DIR}/models/"
 cp "${RUN_DIR}/trainer/sandbox-v0/drain3_state.bin"    "${DATA_DIR}/models/"
 echo "model_log_base.pt" > "${DATA_DIR}/models/latest.txt"
-pass "bundle copied to ${DATA_DIR}/models"
-record "train" "PASS"
+echo "model_log_base.pt" > "${DATA_DIR}/models/latest_log.txt"
+if [[ -f "${RUN_DIR}/trainer/sandbox-v0/model_funnel_base.pt" ]]; then
+  cp "${RUN_DIR}/trainer/sandbox-v0/model_funnel_base.pt" "${DATA_DIR}/models/"
+  echo "model_funnel_base.pt" > "${DATA_DIR}/models/latest_funnel.txt"
+  pass "bundle copied (log + funnel) to ${DATA_DIR}/models"
+  record "train" "PASS (log + funnel)"
+else
+  pass "bundle copied (log only) to ${DATA_DIR}/models"
+  record "train" "PASS (log only)"
+fi
 
 # ── 7. up ──────────────────────────────────────────────────────────────
 say "7/12 docker compose up -d"
@@ -233,10 +268,11 @@ record "preflight.sh" "PARTIAL (F4)"
 pass "preflight log written"
 
 # ── 9. smoke ───────────────────────────────────────────────────────────
-say "9/12 12-step smoke"
+say "9/12 12-step smoke (with-funnel=${WITH_FUNNEL})"
 SANDBOX_DIR="${WORKTREE}" \
 HTTP_PORT=8080 \
 MAIL_PORT=8025 \
+WITH_FUNNEL="${WITH_FUNNEL}" \
 bash "${HARNESS_DIR}/smoke.sh" >"${RUN_DIR}/smoke.log" 2>&1
 SMOKE_RC=$?
 [[ $SMOKE_RC -eq 0 ]] && { pass "smoke PASS=12 FAIL=0"; record "smoke" "PASS"; } \
