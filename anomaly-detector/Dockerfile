@@ -55,28 +55,23 @@ RUN sed -i '/^-e \.\.\/shared/d' requirements.txt \
 
 # ── Image-size trim ─────────────────────────────────────────────────────
 #
-# We only do CPU inference. PyPI's torch wheel ships ~2.9 GB of NVIDIA
-# CUDA libraries + ~650 MB of triton (CUDA JIT) that never get loaded on
-# a CPU-only deploy. The pytorch.org/whl/cpu index would skip them, but
-# it only publishes amd64 wheels — on arm64 (Apple Silicon hosts, ARM
-# cloud) pip falls back to PyPI and pulls the full GPU torch. Uninstall
-# every installed `nvidia-*` package + `triton`: torch's CPU code path
-# tolerates their absence. We discover the names via ``pip freeze`` (vs
-# hard-coding) so this keeps working when torch bumps its CUDA major
-# (cu12 → cu13 → ...).
-RUN set -eux; \
-    NVIDIA_PKGS="$(pip list --user --format=freeze 2>/dev/null \
-                    | awk -F'==' '/^nvidia-/{print $1}')"; \
-    if [ -n "$NVIDIA_PKGS" ]; then \
-        # shellcheck disable=SC2086
-        pip uninstall -y --root-user-action=ignore $NVIDIA_PKGS; \
-    fi; \
-    pip uninstall -y --root-user-action=ignore triton 2>/dev/null || true
-
-# Strip remaining site-package bloat: bytecode caches, test trees, cython
-# source files. None are read at runtime (Python regenerates .pyc on first
-# import; test trees are noise). Cuts another ~50-100 MB on top of the
-# nvidia/triton purge.
+# We only do CPU inference, but PyPI's torch wheel on linux/arm64 hard-
+# requires the bundled NVIDIA CUDA libraries (~2.9 GB) — torch's
+# ``_load_global_deps`` does an unconditional ``ctypes.CDLL("libcudart.so")``
+# at import time and crashes if they're missing. We CANNOT uninstall them
+# on arm64.
+#
+# On linux/amd64, pip resolves torch from pytorch.org/whl/cpu which ships
+# a CUDA-stub wheel without the nvidia/* deps — that path ends up
+# ~1.8 GB, comfortably under the release-audit's 2.5 GB gate. On arm64
+# (Apple Silicon dev hosts, ARM cloud) the image is constrained to
+# ~2.74 GB by PyPI torch's content; the release_audit threshold should
+# be relaxed when CI runs on arm64, OR (preferred) production CI should
+# build for linux/amd64 explicitly.
+#
+# What we CAN safely strip: bytecode caches, test trees, cython source
+# files. None of these are read at runtime (Python regenerates .pyc on
+# first import). Saves ~60-100 MB on either platform.
 RUN find /root/.local -depth -type d \
         \( -name __pycache__ -o -name tests -o -name test \
            -o -name 'test_*' -o -name 'examples' -o -name 'docs' \) \
