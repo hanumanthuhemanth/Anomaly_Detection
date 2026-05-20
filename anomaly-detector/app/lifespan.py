@@ -16,6 +16,11 @@ from contextlib import asynccontextmanager
 from time import monotonic
 from typing import TYPE_CHECKING
 
+from anomaly_shared.models.hybrid_model import (
+    FUNNEL_HIDDEN_DIM,
+    FUNNEL_LSTM_LAYERS,
+    funnel_n_heads,
+)
 from anomaly_shared.parser.drain3_parser import Drain3Parser
 from anomaly_shared.parser.feature_engine import FEAT_DIM as LOG_FEAT_DIM
 from anomaly_shared.parser.vocab import Vocab
@@ -132,12 +137,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0915
 
     # Funnel model: len(funnel_events) + 2 input — one count per funnel step
     # plus conversion_rate + error_rate (see funnel_trainer._build_funnel_vectors).
+    # Pass the funnel-specific hyperparameters so the architecture matches
+    # the trainer's smaller-capacity funnel model (otherwise state_dict
+    # load fails and the predictor silently degrades to StatisticalFallback).
     funnel_input_dim = len(settings.funnel_events) + FUNNEL_EXTRA_FEATURES
     funnel_predictor = Predictor(
         funnel_version_store,
         fallback,
         device=settings.device,
         input_dim=funnel_input_dim,
+        model_kwargs={
+            "hidden_dim": FUNNEL_HIDDEN_DIM,
+            "lstm_layers": FUNNEL_LSTM_LAYERS,
+            "n_heads": funnel_n_heads(funnel_input_dim),
+        },
     )
     await funnel_predictor.load()
 

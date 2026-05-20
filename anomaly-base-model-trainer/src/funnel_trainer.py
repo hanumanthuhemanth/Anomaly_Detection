@@ -20,7 +20,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
-from anomaly_shared.models.hybrid_model import HybridAnomalyModel
+from anomaly_shared.models.hybrid_model import (
+    FUNNEL_HIDDEN_DIM,
+    FUNNEL_LSTM_LAYERS,
+    HybridAnomalyModel,
+    funnel_n_heads,
+)
 from torch import nn
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torch.utils.data import DataLoader, TensorDataset
@@ -162,13 +167,15 @@ def train_funnel_model(
     )
     val_loader = DataLoader(val_set, batch_size=batch_size, shuffle=False)
 
-    # n_heads must divide hidden_dim; pick safe defaults for small feat_dim.
-    n_heads = 2 if feat_dim < 32 else 4  # noqa: PLR2004
+    # Funnel hyperparameters are defined in shared/.../hybrid_model so both
+    # the trainer and the detector instantiate the model with the same
+    # dimensions — avoiding the state_dict shape-mismatch the detector
+    # otherwise sees at startup.
     model = HybridAnomalyModel(
         input_dim=feat_dim,
-        hidden_dim=64,
-        n_heads=n_heads,
-        lstm_layers=1,
+        hidden_dim=FUNNEL_HIDDEN_DIM,
+        n_heads=funnel_n_heads(feat_dim),
+        lstm_layers=FUNNEL_LSTM_LAYERS,
     ).to(torch_device)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     scheduler = ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=DEFAULT_LR_PATIENCE)

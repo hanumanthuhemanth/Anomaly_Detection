@@ -33,6 +33,24 @@ LSTM_LAYERS_DEFAULT: Final[int] = 2
 N_HEADS_DEFAULT: Final[int] = 4
 FF_DIM_DEFAULT: Final[int] = 512
 DROPOUT_DEFAULT: Final[float] = 0.1
+
+# ── Funnel-model hyperparameters (smaller capacity for the smaller feature
+#    dim). Used by BOTH the trainer (anomaly_base_model_trainer.funnel_trainer)
+#    and the detector (app.lifespan when instantiating the funnel Predictor).
+#    Keeping them in one place prevents the trainer/detector drift that
+#    would otherwise surface only at state_dict load time. ─────────────────
+FUNNEL_HIDDEN_DIM: Final[int] = 64
+FUNNEL_LSTM_LAYERS: Final[int] = 1
+FUNNEL_N_HEADS_SMALL: Final[int] = 2   # when input_dim < FUNNEL_N_HEADS_BOUNDARY
+FUNNEL_N_HEADS_LARGE: Final[int] = 4
+FUNNEL_N_HEADS_BOUNDARY: Final[int] = 32
+
+
+def funnel_n_heads(input_dim: int) -> int:
+    """Return the n_heads the funnel model should use for ``input_dim``."""
+    return FUNNEL_N_HEADS_SMALL if input_dim < FUNNEL_N_HEADS_BOUNDARY else FUNNEL_N_HEADS_LARGE
+
+
 # Clamp inputs to a sane range so NaN/Inf upstream can't blow up training.
 _INF_CLAMP: Final[float] = 1e6
 

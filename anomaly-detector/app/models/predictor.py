@@ -35,15 +35,29 @@ class Predictor:
         fallback: StatisticalFallback,
         device: str = "cpu",
         input_dim: int = FEAT_DIM,
+        model_kwargs: dict[str, int] | None = None,
     ) -> None:
-        """Hold references to the versioning store + fallback scorer."""
+        """Hold references to the versioning store + fallback scorer.
+
+        ``model_kwargs`` is forwarded to ``HybridAnomalyModel`` on every
+        model construction (load + hot_swap). Use it to override
+        ``hidden_dim`` / ``lstm_layers`` / ``n_heads`` so the architecture
+        matches the trainer's. The log model uses the defaults; the funnel
+        model needs the smaller ``FUNNEL_*`` constants from
+        ``anomaly_shared.models.hybrid_model``.
+        """
         self._store = store
         self._fallback = fallback
         self._device = torch.device(device)
         self._input_dim = input_dim
+        self._model_kwargs: dict[str, int] = dict(model_kwargs or {})
         self._model: HybridAnomalyModel | None = None
         self._version: str = FALLBACK_VERSION
         self._swap_lock = asyncio.Lock()
+
+    def _build_model(self) -> HybridAnomalyModel:
+        """Construct a HybridAnomalyModel with this predictor's hyperparameters."""
+        return HybridAnomalyModel(input_dim=self._input_dim, **self._model_kwargs).to(self._device)
 
     @property
     def version(self) -> str:
@@ -83,7 +97,7 @@ class Predictor:
                 _logger.info("predictor_fallback_mode")
                 return
             try:
-                model = HybridAnomalyModel(input_dim=self._input_dim).to(self._device)
+                model = self._build_model()
                 model.load_state_dict(state_dict)
                 model.eval()
             except (RuntimeError, ValueError):
@@ -102,7 +116,7 @@ class Predictor:
         Validates the new model with a dummy forward pass before swapping;
         raises if the shape doesn't match (no swap performed).
         """
-        candidate = HybridAnomalyModel(input_dim=self._input_dim).to(self._device)
+        candidate = self._build_model()
         candidate.load_state_dict(state_dict)
         candidate.eval()
         # Smoke-test with a 1xTxD tensor.
