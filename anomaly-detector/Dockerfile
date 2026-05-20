@@ -56,27 +56,22 @@ RUN sed -i '/^-e \.\.\/shared/d' requirements.txt \
 # ── Image-size trim ─────────────────────────────────────────────────────
 #
 # We only do CPU inference. PyPI's torch wheel ships ~2.9 GB of NVIDIA
-# CUDA libraries + ~650 MB of triton (CUDA JIT) that never get loaded on a
-# CPU-only deploy. The pytorch.org/whl/cpu index would skip them, but it
-# only publishes amd64 wheels — on arm64 (Apple Silicon hosts, ARM cloud
-# instances) pip falls back to PyPI and pulls the full GPU torch. Uninstall
-# them explicitly: torch's CPU code path tolerates their absence.
-RUN pip uninstall -y --root-user-action=ignore \
-        nvidia-cublas-cu12 \
-        nvidia-cuda-cupti-cu12 \
-        nvidia-cuda-nvrtc-cu12 \
-        nvidia-cuda-runtime-cu12 \
-        nvidia-cudnn-cu12 \
-        nvidia-cufft-cu12 \
-        nvidia-curand-cu12 \
-        nvidia-cusolver-cu12 \
-        nvidia-cusparse-cu12 \
-        nvidia-cusparselt-cu12 \
-        nvidia-nccl-cu12 \
-        nvidia-nvjitlink-cu12 \
-        nvidia-nvtx-cu12 \
-        triton \
-        2>/dev/null || true
+# CUDA libraries + ~650 MB of triton (CUDA JIT) that never get loaded on
+# a CPU-only deploy. The pytorch.org/whl/cpu index would skip them, but
+# it only publishes amd64 wheels — on arm64 (Apple Silicon hosts, ARM
+# cloud) pip falls back to PyPI and pulls the full GPU torch. Uninstall
+# every installed `nvidia-*` package + `triton`: torch's CPU code path
+# tolerates their absence. We discover the names via ``pip freeze`` (vs
+# hard-coding) so this keeps working when torch bumps its CUDA major
+# (cu12 → cu13 → ...).
+RUN set -eux; \
+    NVIDIA_PKGS="$(pip list --user --format=freeze 2>/dev/null \
+                    | awk -F'==' '/^nvidia-/{print $1}')"; \
+    if [ -n "$NVIDIA_PKGS" ]; then \
+        # shellcheck disable=SC2086
+        pip uninstall -y --root-user-action=ignore $NVIDIA_PKGS; \
+    fi; \
+    pip uninstall -y --root-user-action=ignore triton 2>/dev/null || true
 
 # Strip remaining site-package bloat: bytecode caches, test trees, cython
 # source files. None are read at runtime (Python regenerates .pyc on first
