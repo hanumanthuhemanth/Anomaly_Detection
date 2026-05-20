@@ -149,11 +149,19 @@ MAILS=$(curl -fsS "$MAIL/api/v2/messages" | python3 -c "import json,sys; print(j
   || { [[ "$MAILS" -ge 1 ]] && mark ✓ "MailHog received $MAILS message (direct send only — burst path may have been cooldown-gated)" \
                             || mark ✗ "MailHog received 0 messages"; }
 
-echo "=== STEP 12: detector logs contain no Tracebacks (other than known F3) ==="
-TB=$(docker logs "$DETECTOR_CT" 2>&1 | grep -c "Traceback")
-F3=$(docker logs "$DETECTOR_CT" 2>&1 | grep -c "last dim must be 5")
-NEW_TB=$((TB - F3))
-echo "  total tracebacks: $TB  (F3-related: $F3, new: $NEW_TB)"
+echo "=== STEP 12: detector logs contain no unexpected Tracebacks ==="
+# Known-benign tracebacks are excluded:
+#   F3 (legacy)        — "last dim must be 5": stale check from before the
+#                        two-Predictor split. Should be 0 on modern builds.
+#   passlib-bcrypt 4.x — "trapped) error reading bcrypt version": passlib
+#                        catches this itself and falls back; login still
+#                        succeeds. Pinning bcrypt down would be a security
+#                        regression; passlib upstream is unmaintained.
+ALL_TB=$(docker logs "$DETECTOR_CT" 2>&1 | grep -c "Traceback")
+LEGACY_F3=$(docker logs "$DETECTOR_CT" 2>&1 | grep -c "last dim must be 5")
+PASSLIB=$(docker logs "$DETECTOR_CT" 2>&1 | grep -c "(trapped) error reading bcrypt version")
+NEW_TB=$((ALL_TB - LEGACY_F3 - PASSLIB))
+echo "  total=$ALL_TB  legacy_F3=$LEGACY_F3  passlib_warning=$PASSLIB  unexpected=$NEW_TB"
 [[ "$NEW_TB" -le 0 ]] && mark ✓ "no unexpected tracebacks" \
                      || mark ✗ "$NEW_TB unexpected tracebacks"
 

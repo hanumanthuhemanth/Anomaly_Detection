@@ -53,20 +53,42 @@ RUN sed -i '/^-e \.\.\/shared/d' requirements.txt \
         --extra-index-url https://download.pytorch.org/whl/cpu \
         -r requirements.txt
 
-# Strip site-package bloat before COPY to runtime: cached bytecode, test
-# trees, type-stub source, doc directories. None of these are read at runtime
-# (Python regenerates .pyc on first import). Reduces final image by ~400 MB
-# on Apple Silicon (torch + numpy + scipy + transformers ship a lot of these).
-RUN find /root/.local -depth \
-        \( \
-            -type d \
-            \( -name __pycache__ -o -name tests -o -name test \
-               -o -name 'test_*' -o -name 'examples' -o -name 'docs' \
-               -o -name '*.dist-info' \) \
-        \) -prune -exec rm -rf '{}' + \
-    && find /root/.local -depth \
-        -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '*.pyx' \
-                   -o -name '*.c' -o -name '*.h' \) \
+# ── Image-size trim ─────────────────────────────────────────────────────
+#
+# We only do CPU inference. PyPI's torch wheel ships ~2.9 GB of NVIDIA
+# CUDA libraries + ~650 MB of triton (CUDA JIT) that never get loaded on a
+# CPU-only deploy. The pytorch.org/whl/cpu index would skip them, but it
+# only publishes amd64 wheels — on arm64 (Apple Silicon hosts, ARM cloud
+# instances) pip falls back to PyPI and pulls the full GPU torch. Uninstall
+# them explicitly: torch's CPU code path tolerates their absence.
+RUN pip uninstall -y --root-user-action=ignore \
+        nvidia-cublas-cu12 \
+        nvidia-cuda-cupti-cu12 \
+        nvidia-cuda-nvrtc-cu12 \
+        nvidia-cuda-runtime-cu12 \
+        nvidia-cudnn-cu12 \
+        nvidia-cufft-cu12 \
+        nvidia-curand-cu12 \
+        nvidia-cusolver-cu12 \
+        nvidia-cusparse-cu12 \
+        nvidia-cusparselt-cu12 \
+        nvidia-nccl-cu12 \
+        nvidia-nvjitlink-cu12 \
+        nvidia-nvtx-cu12 \
+        triton \
+        2>/dev/null || true
+
+# Strip remaining site-package bloat: bytecode caches, test trees, cython
+# source files. None are read at runtime (Python regenerates .pyc on first
+# import; test trees are noise). Cuts another ~50-100 MB on top of the
+# nvidia/triton purge.
+RUN find /root/.local -depth -type d \
+        \( -name __pycache__ -o -name tests -o -name test \
+           -o -name 'test_*' -o -name 'examples' -o -name 'docs' \) \
+        -exec rm -rf '{}' + \
+    && find /root/.local -depth -type f \
+        \( -name '*.pyc' -o -name '*.pyo' -o -name '*.pyx' \
+           -o -name '*.c' -o -name '*.h' -o -name '*.a' \) \
         -delete
 
 # ─── Stage 3: runtime ────────────────────────────────────────────────────────

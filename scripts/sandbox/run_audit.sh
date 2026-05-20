@@ -255,10 +255,15 @@ else
       --logfile="${RUN_DIR}/locust/audit.log" \
       >"${RUN_DIR}/locust/stdout.log" 2>&1 || true
   if [[ -f "${RUN_DIR}/locust/audit_stats.csv" ]]; then
-    FAILURES=$(awk -F',' 'NR>1 && $1=="Aggregated"{print $4}' "${RUN_DIR}/locust/audit_stats.csv")
-    P95=$(awk -F',' 'NR>1 && $1=="Aggregated"{print $14}' "${RUN_DIR}/locust/audit_stats.csv")
-    pass "locust: failures=${FAILURES:-?} p95_ms=${P95:-?}"
-    record "locust" "PASS (fail=${FAILURES:-?} p95=${P95:-?}ms)"
+    # CSV header: Type,Name,Request Count,Failure Count,...,50%,66%,75%,
+    #   80%,90%,95%,98%,99%,99.9%,99.99%,100%
+    # The aggregated row has empty $1 ("Type") and "Aggregated" in $2.
+    REQS=$(awk -F',' '$2=="Aggregated"{print $3}'  "${RUN_DIR}/locust/audit_stats.csv")
+    FAILURES=$(awk -F',' '$2=="Aggregated"{print $4}'  "${RUN_DIR}/locust/audit_stats.csv")
+    P95=$(awk -F',' '$2=="Aggregated"{print $17}' "${RUN_DIR}/locust/audit_stats.csv")
+    P99=$(awk -F',' '$2=="Aggregated"{print $19}' "${RUN_DIR}/locust/audit_stats.csv")
+    pass "locust: reqs=${REQS:-?} failures=${FAILURES:-?} p95_ms=${P95:-?} p99_ms=${P99:-?}"
+    record "locust" "PASS (reqs=${REQS:-?} fail=${FAILURES:-?} p95=${P95:-?}ms p99=${P99:-?}ms)"
   else
     fail "locust produced no stats csv"; record "locust" "FAIL"
   fi
